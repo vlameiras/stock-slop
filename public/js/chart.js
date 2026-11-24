@@ -29,7 +29,7 @@ function movingAverage(data, n) {
   return out;
 }
 
-// Main price chart. `marks` are horizontal lines: { price, color, label }.
+// Main price chart. `marks` are horizontal lines: { price, color, label, dash? }.
 export function drawChart(canvas, asset, { marks = [], showMA = false } = {}) {
   const { ctx, w, h } = fitCanvas(canvas);
   const data = asset.history;
@@ -95,15 +95,47 @@ export function drawChart(canvas, asset, { marks = [], showMA = false } = {}) {
     ctx.strokeStyle = COLORS.ma; ctx.globalAlpha = 0.8; ctx.stroke(); ctx.globalAlpha = 1;
   }
 
+  const visible = [];
   for (const m of marks) {
-    if (m.price < min || m.price > max) continue;
+    if (!(m.price >= min && m.price <= max)) continue;
     const yy = y(m.price);
-    ctx.setLineDash([2, 3]);
+    visible.push({ ...m, yy });
+    ctx.setLineDash(m.dash || [2, 3]);
     ctx.strokeStyle = m.color;
     ctx.beginPath(); ctx.moveTo(0, yy); ctx.lineTo(plotW, yy); ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.fillStyle = m.color;
-    ctx.fillText(m.label, 6, yy - 8);
+  }
+  ctx.setLineDash([]);
+
+  if (visible.length) {
+    visible.sort((a, b) => a.yy - b.yy);
+    const MIN_GAP = 13;
+    const minY = padT + 6;
+    const maxY = h - padB - 6;
+    const lys = visible.map(m => (m.yy - 8 < minY ? Math.min(maxY, m.yy + 8) : Math.min(maxY, m.yy - 8)));
+    for (let i = 1; i < lys.length; i++) {
+      if (lys[i] - lys[i - 1] < MIN_GAP) lys[i] = lys[i - 1] + MIN_GAP;
+    }
+    if (lys[lys.length - 1] > maxY) {
+      lys[lys.length - 1] = maxY;
+      for (let i = lys.length - 2; i >= 0; i--) {
+        lys[i] = Math.min(lys[i], lys[i + 1] - MIN_GAP);
+      }
+    }
+    if (lys[0] < minY) {
+      lys[0] = minY;
+      for (let i = 1; i < lys.length; i++) {
+        lys[i] = Math.min(maxY, Math.max(lys[i], lys[i - 1] + MIN_GAP));
+      }
+    }
+    for (let i = 0; i < visible.length; i++) {
+      const m = visible[i];
+      const ly = lys[i];
+      const tw = ctx.measureText(m.label).width;
+      ctx.fillStyle = 'rgba(10, 10, 15, 0.72)';
+      ctx.fillRect(4, ly - 7, tw + 6, 14);
+      ctx.fillStyle = m.color;
+      ctx.fillText(m.label, 6, ly);
+    }
   }
 
   // last price tag
