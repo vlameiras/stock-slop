@@ -1,10 +1,18 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "stock-slop",
+  "main": "worker/index.js",
   "compatibility_date": "2026-11-24",
-  // Assets-only Worker: serves the static game from ./public, no Worker script.
+  // Static game from ./public. Only /api/* runs the Worker (the Daily run leaderboard); everything else is served
+  // straight from assets.
   "assets": {
     "directory": "./public",
-    "not_found_handling": "404-page"
-  }
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/*"]
+  },
+  // One Durable Object per UTC date keeps that day's scores (SQLite storage).
+  "durable_objects": {
+    "bindings": [{ "name": "LEADERBOARD", "class_name": "Leaderboard" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Leaderboard"] }]
 }

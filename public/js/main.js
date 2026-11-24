@@ -7,6 +7,8 @@ import { gameOver, onNewDay, updatePeak } from './economy.js';
 import { legacyForRun } from './progression.js';
 import { closeModal, initUI, openModal, render, resetUI } from './ui.js';
 import { bus } from './util.js';
+import { initAudio } from './audio.js';
+import { dailyDate, dailyResult, dailySeed } from './daily.js';
 
 const MAX_TICKS_PER_FRAME = 8;
 
@@ -31,12 +33,29 @@ function awardLegacy(s) {
   m.best.netWorth = Math.max(m.best.netWorth, s.stats.peakNetWorth);
   m.best.act = Math.max(m.best.act, s.actIdx + 1);
   m.best.level = Math.max(m.best.level, s.level);
+  // a Daily run is over for good once it ends, however it ended
+  if (s.dailyRun) m.dailies[s.dailyRun] = { ...m.dailies[s.dailyRun], status: 'done', ...dailyResult(s), submitted: !!m.dailies[s.dailyRun]?.submitted };
   saveMeta(m);
   clearRun();
 }
 
 function startNewRun() {
   G.s = newRun(G.meta);
+  resetUI();
+  closeModal();
+  saveRun(G.s);
+  openModal('intro');
+}
+
+// One attempt per UTC day. Only allowed when no run is in progress (or the current one hasn't started).
+function startDaily() {
+  const date = dailyDate();
+  const s = G.s;
+  if (G.meta.dailies[date]) return;
+  if (s && !s.over && s.t > 0) return;
+  G.meta.dailies[date] = { status: 'active' };
+  saveMeta(G.meta);
+  G.s = newRun(G.meta, { seed: dailySeed(date), dailyDate: date });
   resetUI();
   closeModal();
   saveRun(G.s);
@@ -59,6 +78,8 @@ function frame(now) {
   const dt = Math.min(now - last, 1000);
   last = now;
   const s = G.s;
+  // boon offers wait until nothing else is on screen
+  if (s && !s.over && !G.modal && s.boonQueue.length) openModal('boon');
   if (s && !s.over && !G.modal && G.speed > 0) {
     acc += dt * G.speed;
     let n = 0;
@@ -77,8 +98,10 @@ function frame(now) {
 
 // ---------- boot ----------
 G.meta = loadMeta();
+initAudio();
 initUI({
   newRun: startNewRun,
+  startDaily,
   endRun,
   saveMeta: () => saveMeta(G.meta),
 });

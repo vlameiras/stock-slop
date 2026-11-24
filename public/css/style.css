@@ -237,6 +237,72 @@ main {
 .stats b { font-size: 16px; }
 .legacy-big { font: 40px var(--display); color: var(--gold); }
 
+/* ---------- run chips (modifier, boss week, boons) ---------- */
+#hud-chips { display: flex; gap: 6px; align-items: center; }
+#menu #hud-chips button { padding: 4px 10px; font-size: 12px; }
+.chip-mod { border-color: var(--violet) !important; }
+.chip-boss { border-color: var(--down) !important; color: var(--down); font-weight: 800; animation: pulse 1.2s infinite; }
+.chip-daily { border-color: var(--gold) !important; color: var(--gold); }
+.chip-boons .ic { margin-left: 2px; }
+
+/* ---------- boons ---------- */
+.boons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin: 18px 0 12px; }
+.boon-card {
+  background: var(--panel-2); border: 2px solid var(--line); border-radius: 12px; padding: 16px 14px;
+  text-align: left; display: flex; flex-direction: column; gap: 8px; min-height: 170px; transition: transform 0.12s, border-color 0.12s;
+}
+.boon-card:hover { transform: translateY(-3px); }
+.boon-card .ic { font-size: 38px; line-height: 1; }
+.boon-card .nm { font-weight: 800; font-size: 14px; }
+.boon-card .ds { color: var(--muted); font-size: 12px; flex: 1; }
+.boon-card .rar { font-size: 10px; letter-spacing: 0.15em; text-transform: uppercase; font-weight: 800; }
+.boon-card.common { border-color: #3a3a58; }
+.boon-card.common .rar { color: var(--muted); }
+.boon-card.uncommon { border-color: var(--violet); }
+.boon-card.uncommon .rar { color: var(--violet); }
+.boon-card.rare { border-color: var(--gold); }
+.boon-card.rare .rar { color: var(--gold); }
+.boon-card:hover { border-color: var(--text); }
+.boon-card .own { color: var(--up); font-size: 11px; }
+.build-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.build-item { background: var(--panel-2); border-radius: 8px; padding: 8px 10px; font-size: 12px; }
+.build-item b { font-size: 13px; }
+.build-item small { display: block; color: var(--muted); }
+.src-row { display: grid; grid-template-columns: 28px 1fr auto; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.src-row .rec { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.src-row small { color: var(--muted); display: block; }
+.news .who { color: var(--violet); }
+.whisper .who { color: var(--muted); font-style: normal; }
+.boss-banner { border: 2px solid var(--down); border-radius: 10px; padding: 12px 14px; background: rgba(255, 77, 109, 0.07); margin: 12px 0; }
+.boss-banner ul { margin: 6px 0 0; padding-left: 18px; color: #c9c6dd; }
+.modal-tag { display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: 0.12em; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--gold); color: var(--gold); margin-bottom: 8px; }
+.modbox { background: var(--panel-2); border: 1px solid var(--violet); border-radius: 10px; padding: 10px 14px; margin: 12px 0; }
+
+/* ---------- daily leaderboard ---------- */
+.board { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
+.board th { text-align: left; color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; padding: 4px 8px; }
+.board td { padding: 5px 8px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.board tr.you td { background: rgba(255, 204, 51, 0.1); color: var(--gold); font-weight: 800; }
+.board td.r { text-align: right; }
+.modal input[type=text] {
+  background: var(--bg); border: 1px solid var(--line); border-radius: 6px; color: var(--text);
+  font: 600 14px var(--mono); padding: 7px 10px; width: 190px;
+}
+
+/* ---------- creditor messages ---------- */
+#comms { position: fixed; left: 18px; bottom: 40px; display: flex; flex-direction: column-reverse; gap: 8px; z-index: 20; pointer-events: none; width: min(380px, 40vw); }
+.comm {
+  display: grid; grid-template-columns: 40px 1fr; gap: 10px; align-items: start;
+  background: #14111f; border: 1px solid var(--amber); border-radius: 10px; padding: 10px 12px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55); animation: commin 0.3s ease-out;
+}
+.comm .face { font-size: 30px; line-height: 1; }
+.comm .who { font-size: 11px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; color: var(--amber); }
+.comm .txt { font-size: 12px; color: #e6e2f7; }
+.comm.strike { border-color: var(--down); }
+.comm.paid { border-color: var(--up); }
+.comm.out { opacity: 0; transform: translateX(-20px); transition: all 0.4s; }
+
 /* ---------- toasts ---------- */
 #toasts { position: fixed; right: 18px; bottom: 40px; display: flex; flex-direction: column-reverse; gap: 8px; z-index: 20; pointer-events: none; }
 .toast {
@@ -267,6 +333,7 @@ body.paused main { filter: saturate(0.4) brightness(0.8); }
 @keyframes pulse { 50% { opacity: 0.55; } }
 @keyframes glow { 50% { background: rgba(255, 204, 51, 0.12); border-color: var(--gold); } }
 @keyframes slidein { from { opacity: 0; transform: translateY(-6px); } }
+@keyframes commin { from { opacity: 0; transform: translateX(-30px); } }
 @keyframes toastin { from { opacity: 0; transform: translateX(30px); } }
 @keyframes tape { from { transform: translateX(100vw); } to { transform: translateX(-100%); } }
 @keyframes fade { to { opacity: 0; } }
@@ -285,5 +352,6 @@ body.paused main { filter: saturate(0.4) brightness(0.8); }
 @media (max-width: 1100px) {
   main { grid-template-columns: 240px 1fr; }
   #side { grid-column: 1 / -1; flex-direction: row; }
+  .boons { grid-template-columns: 1fr; }
   body { overflow: auto; }
 }

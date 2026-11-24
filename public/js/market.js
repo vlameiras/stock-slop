@@ -1,12 +1,12 @@
-import { HEADLINES, HISTORY_LEN, SECTOR_NAMES } from './data.js';
-import { gauss, rand, randInt, pick, chance, fill, bus } from './util.js';
+import { HEADLINES, HISTORY_LEN, SECTOR_NAMES, SOURCES } from './data.js';
+import { gauss, rand, randInt, pick, chance, fill, bus, hashStr, withRng, rngState, setRngState, weighted, prand, prandInt, pchance, clamp } from './util.js';
+import { boon, modifier, worldDrift, worldVol } from './fx.js';
 
 export const EVENT_LEAD = 30;                     // ticks between an event being scheduled and firing
 export const INSIDER_LEAD = [0, 8, 15, 24];       // ticks of advance notice per Insider rank
 export const RUGDAR_LEAD = 25;
 const EVENT_CHANCE = 1 / 22;                      // per tick
 const MEAN_REVERSION = 0.002;
-const FAKE_RATE = 0.3;                            // share of asset-specific rumors that never happen
 const BETA = { stock: 0.5, crypto: 0.7, meme: 0.4 }; // how much of an asset's noise is its sector's
 
 // Market-wide mood: scales volatility and tilts drift for everyone.
@@ -19,13 +19,14 @@ export const MOODS = {
 const MOOD_WEIGHTS = { normal: 45, calm: 20, euphoria: 17, panic: 18 };
 const NEUTRAL = MOODS.normal;
 
-export function makeAsset(def) {
+// The warm-up history uses its own seeded stream so listing an asset mid-run never disturbs the world stream.
+export function makeAsset(def, seed = 0) {
   const a = {
     sym: def.sym, name: def.name, kind: def.kind, sector: def.sector,
     price: def.price, anchor: def.price, vol: def.vol, drift: def.drift,
     history: [], dayOpen: def.price, regime: null,
   };
-  for (let i = 0; i < 200; i++) stepAsset(a, gauss());
+  withRng(hashStr(`${seed}:asset:${def.sym}`), () => { for (let i = 0; i < 200; i++) stepAsset(a, gauss()); });
   a.dayOpen = a.price;
   return a;
 }
@@ -51,9 +52,7 @@ export function stepAsset(a, z = 0, mood = NEUTRAL) {
 function tickMood(s) {
   s.mood ||= { name: 'normal', ticks: randInt(60, 120) };
   if (--s.mood.ticks > 0) return;
-  const total = Object.values(MOOD_WEIGHTS).reduce((x, y) => x + y, 0);
-  let r = Math.random() * total, next = 'normal';
-  for (const [k, w] of Object.entries(MOOD_WEIGHTS)) if ((r -= w) < 0) { next = k; break; }
+  const next = weighted(Object.entries(MOOD_WEIGHTS));
   const changed = next !== s.mood.name;
   s.mood = { name: next, ticks: randInt(90, 200) };
   if (changed && next !== 'normal') {
@@ -65,8 +64,16 @@ function tickMood(s) {
 }
 
 export function stepMarket(s) {
+  // The world stream lives in the run (s.rng) so saves resume the same future and a seed replays the same market.
+  setRngState(s.rng);
+  stepWorld(s);
+  s.rng = rngState();
+}
+
+function stepWorld(s) {
   tickMood(s);
-  const mood = MOODS[s.mood.name];
+  const base = MOODS[s.mood.name];
+  const mood = { vol: base.vol * worldVol(s), drift: base.drift + worldDrift(s) };
   const shocks = {};
   for (const a of s.assets) shocks[a.sector] ??= gauss();
   for (const a of s.assets) stepAsset(a, shocks[a.sector], mood);
@@ -84,10 +91,20 @@ const ASSET_TYPES = ['pump', 'dump', 'moon', 'rug'];
 function pickType(s) {
   const weights = { ...TYPE_WEIGHTS };
   if (!s.assets.some(a => a.kind === 'meme')) delete weights.rug;
-  const total = Object.values(weights).reduce((x, y) => x + y, 0);
-  let r = Math.random() * total;
-  for (const [k, w] of Object.entries(weights)) if ((r -= w) < 0) return k;
-  return 'noise';
+  for (const [k, m] of Object.entries(modifier(s).typeW || {})) if (weights[k]) weights[k] *= m;
+  return weighted(Object.entries(weights));
+}
+
+// Pick who is reporting this event. Reliable sources lie less, which is how players learn whom to trust.
+function pickSource(type) {
+  const ids = Object.keys(SOURCES).filter(id => SOURCES[id].types.includes(type));
+  return ids.length ? pick(ids) : null;
+}
+export const sourceRecord = (s, id) => s.sources?.[id] || { right: 0, wrong: 0 };
+function logSource(s, id, right) {
+  if (!id || id === 'boss') return;
+  const rec = (s.sources[id] ||= { right: 0, wrong: 0 });
+  rec[right ? 'right' : 'wrong']++;
 }
 
 function scheduleEvent(s) {
@@ -98,17 +115,22 @@ function scheduleEvent(s) {
   else if (type === 'sectorUp' || type === 'sectorDown') sector = pick([...new Set(s.assets.map(a => a.sector))]);
   // never stack two events on the same asset
   if (target && s.events.some(e => e.sym === target.sym)) return;
-  const fake = ASSET_TYPES.includes(type) && chance(FAKE_RATE);
+  const src = pickSource(type);
+  const fakeRate = clamp((SOURCES[src]?.fake ?? 0.3) + (modifier(s).fakeAdd || 0) - 0.1 * boon(s, 'factcheck'), 0.02, 0.95);
+  const fake = ASSET_TYPES.includes(type) && chance(fakeRate);
   // confidence is a noisy hint at whether the rumor is real; real ones skew high, fakes skew low
   const conf = fake ? rand(0.15, 0.6) : rand(0.55, 0.95);
+  // the source's own voice if they have lines for this type, otherwise the generic headline
+  const quotes = SOURCES[src]?.quotes[type];
+  const template = quotes && chance(0.8) ? pick(quotes) : pick(HEADLINES[type]);
   let text;
-  if (target) text = fill(pick(HEADLINES[type]), target);
-  else if (sector) text = pick(HEADLINES[type]).replaceAll('{sector}', SECTOR_NAMES[sector]);
-  else text = pick(HEADLINES[type]);
-  s.events.push({ id: s.t + Math.random(), fireAt: s.t + EVENT_LEAD, type, sym: target?.sym ?? null, sector, text, fake, conf });
+  if (target) text = fill(template, target);
+  else if (sector) text = template.replaceAll('{sector}', SECTOR_NAMES[sector]);
+  else text = template;
+  s.events.push({ id: s.t + rand(), fireAt: s.t + EVENT_LEAD, type, sym: target?.sym ?? null, sector, text, fake, conf, src });
 }
 
-const TONE = { pump: 'good', moon: 'good', marketUp: 'good', sectorUp: 'good', dump: 'bad', rug: 'bad', marketDown: 'bad', sectorDown: 'bad', noise: 'info' };
+const TONE = { pump: 'good', moon: 'good', marketUp: 'good', sectorUp: 'good', dump: 'bad', rug: 'bad', marketDown: 'bad', sectorDown: 'bad', noise: 'info', squeeze: 'bad', panic: 'bad' };
 
 // A real asset event also nudges its sector peers a little.
 function spillover(s, a, dir) {
@@ -121,9 +143,12 @@ function fireEvent(s, e) {
   const a = e.sym && s.assets.find(x => x.sym === e.sym);
   if (e.fake) {
     // the rumor never happened; if you traded on it, that's on you
-    pushNews(s, fill(pick(HEADLINES.fizzle), a), 'info', e.sym);
+    logSource(s, e.src, false);
+    const lines = SOURCES[e.src]?.fizzle;
+    pushNews(s, fill(lines?.length && chance(0.7) ? pick(lines) : pick(HEADLINES.fizzle), a), 'info', e.sym, e.src);
     return;
   }
+  if (ASSET_TYPES.includes(e.type)) logSource(s, e.src, true);
   switch (e.type) {
     case 'pump': setRegime(a, a.vol * rand(0.6, 1.5), randInt(10, 30), 1.4); spillover(s, a, 1); break;
     case 'dump': setRegime(a, -a.vol * rand(0.6, 1.5), randInt(10, 30), 1.4); spillover(s, a, -1); break;
@@ -138,9 +163,12 @@ function fireEvent(s, e) {
     case 'sectorDown': s.assets.filter(x => x.sector === e.sector).forEach(x => setRegime(x, -x.vol * rand(0.5, 0.9), randInt(12, 22), 1.3)); break;
     case 'marketUp': s.assets.forEach(x => setRegime(x, x.vol * rand(0.3, 0.7), randInt(12, 20), 1.2)); break;
     case 'marketDown': s.assets.forEach(x => setRegime(x, -x.vol * rand(0.3, 0.7), randInt(12, 20), 1.2)); break;
+    // boss-week specials
+    case 'squeeze': setRegime(a, a.vol * rand(3, 4), randInt(10, 16), 2.2); spillover(s, a, 1); break;
+    case 'panic': s.mood = { name: 'panic', ticks: randInt(90, 140) }; break;
   }
-  pushNews(s, e.text, TONE[e.type], e.sym);
-  if (e.type === 'rug' || e.type === 'moon') bus.emit('bigEvent', e);
+  pushNews(s, e.text, TONE[e.type] || 'info', e.sym, e.src);
+  if (['rug', 'moon', 'squeeze'].includes(e.type)) bus.emit('bigEvent', e);
 }
 
 function setRegime(a, drift, ticks, volMul) {
@@ -149,14 +177,14 @@ function setRegime(a, drift, ticks, volMul) {
   a.anchor *= Math.exp(drift * ticks * 0.5);
 }
 
-export function pushNews(s, text, tone = 'info', sym = null) {
-  s.news.unshift({ t: s.t, text, tone, sym });
+export function pushNews(s, text, tone = 'info', sym = null, src = null) {
+  s.news.unshift({ t: s.t, text, tone, sym, src });
   if (s.news.length > 40) s.news.length = 40;
 }
 
 // Events the player can currently see ahead of time, given their Intel skills.
 export function visibleWhispers(s) {
-  const insider = INSIDER_LEAD[s.skills.insider || 0];
+  const insider = INSIDER_LEAD[s.skills.insider || 0] + 8 * boon(s, 'tipster');
   const rugdar = s.skills.rugdar ? RUGDAR_LEAD : 0;
   return s.events
     .filter(e => {
@@ -171,12 +199,12 @@ export const confLabel = c => (c > 0.7 ? 'reliable' : c > 0.45 ? 'iffy' : 'dubio
 // Shill Army: pump an asset right now, with a chance it backfires.
 export function shill(s, sym) {
   const a = s.assets.find(x => x.sym === sym);
-  const backfire = chance(s.skills.shill >= 2 ? 0.15 : 0.25);
+  const backfire = pchance((s.skills.shill || 0) + boon(s, 'botfarm') >= 2 ? 0.15 : 0.25);
   if (backfire) {
     setRegime(a, -a.vol * 1.2, 20, 1.5);
     pushNews(s, `Your 14 burner accounts shilling $${sym} got exposed. Everyone is dumping.`, 'bad', sym);
   } else {
-    setRegime(a, a.vol * rand(1.0, 1.8), randInt(15, 25), 1.5);
+    setRegime(a, a.vol * prand(1.0, 1.8), prandInt(15, 25), 1.5);
     pushNews(s, `"$${sym} is the next 100x" trends after a suspicious number of identical posts.`, 'good', sym);
   }
   return !backfire;

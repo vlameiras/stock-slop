@@ -6,12 +6,16 @@ const { stepMarket } = await import('../public/js/market.js');
 const { checkLiquidations, openPosition, closePosition, leverageOptions, maxMargin } = await import('../public/js/trading.js');
 const { onNewDay, payDebt, updatePeak } = await import('../public/js/economy.js');
 const { buySkill } = await import('../public/js/progression.js');
+const { currentOffer, takeBoon } = await import('../public/js/boons.js');
 const { TICKS_PER_DAY, SKILLS } = await import('../public/js/data.js');
 const { bus } = await import('../public/js/util.js');
 
 const SMART = process.argv.includes('--smart');
+const NO_BOONS = process.argv.includes('--no-boons'); // skip boon picks, to measure what boons add
+const RUNS = Number((process.argv.find(a => a.startsWith('--runs=')) || '').slice(7)) || 40;
+const QUIET = process.argv.includes('--quiet');
 const results = [];
-for (let run = 0; run < 40; run++) {
+for (let run = 0; run < RUNS; run++) {
   const s = newRun(defaultMeta());
   let over = false;
   bus.on('gameOver', () => { over = true; });
@@ -40,9 +44,10 @@ for (let run = 0; run < 40; run++) {
     if (due > 0 && s.cash > due * 1.2) payDebt(s, due);
     if (s.cash > s.debt * 1.05) payDebt(s, s.debt);
     for (const sk of SKILLS) buySkill(s, sk.id);
+    while (s.boonQueue.length && !NO_BOONS) { const o = currentOffer(s); takeBoon(s, o.ids[Math.floor(Math.random() * o.ids.length)]); }
   }
-  results.push({ days: Math.floor(s.t / TICKS_PER_DAY), act: s.actIdx + 1, lvl: s.level, strikes: s.strikes, nw: Math.round(netWorth(s)), over: s.over, won: s.won, trades: s.stats.trades, liq: s.stats.liquidations });
+  results.push({ mod: s.modifier, boons: Object.values(s.boons).reduce((x, y) => x + y, 0), bosses: s.stats.bossesBeaten, days: Math.floor(s.t / TICKS_PER_DAY), act: s.actIdx + 1, lvl: s.level, strikes: s.strikes, nw: Math.round(netWorth(s)), over: s.over, won: s.won, trades: s.stats.trades, liq: s.stats.liquidations });
 }
-console.table(results);
+if (!QUIET) console.table(results);
 const avg = k => (results.reduce((x, r) => x + r[k], 0) / results.length).toFixed(1);
 console.log({ avgDays: avg('days'), avgAct: avg('act'), avgLevel: avg('lvl'), maxAct: Math.max(...results.map(r => r.act)) });

@@ -1,16 +1,23 @@
 import { G } from './ctx.js';
-import { ACTS, PAWNABLES, PERKS, SECTOR_NAMES, SKILLS } from './data.js';
+import { ACTS, BOONS, BOSSES, MODIFIERS, PAWNABLES, PERKS, SECTOR_NAMES, SKILLS, SOURCES } from './data.js';
 import {
-  act, asset, day, dayProgress, daysUntilDeadline, dueRemaining, netWorth, posValue, scale, skill,
+  act, asset, day, dayProgress, daysUntilDeadline, dueRemaining, modifierForSeed, netWorth, posValue, scale, skill,
 } from './state.js';
-import { confLabel, MOODS, visibleWhispers } from './market.js';
-import { closeAll, closePosition, feeRate, leverageOptions, liquidationPrice, maxMargin, openPosition } from './trading.js';
+import { confLabel, MOODS, sourceRecord, visibleWhispers } from './market.js';
 import {
-  coinFlip, extendDeadline, interestRate, pawn, payDebt, paydayAmount, paydayLoan, PAIR_PAY, REELS, shill, shillsLeft, spinSlots,
+  bailFloor, canShort, closeAll, closePosition, leverageOptions, liquidationPrice, lossAllowed, maxMargin, openFee, openPosition, shortBanned,
+  feeRate,
+} from './trading.js';
+import {
+  coinFlip, extendDeadline, idleLine, interestRate, pawn, payDebt, paydayAmount, paydayLoan, PAIR_PAY, REELS, shill, shillCap, shillsLeft, spinSlots,
 } from './economy.js';
+import { boon, bossDef, modifier, weekDays } from './fx.js';
+import { currentOffer, skipBoon, takeBoon } from './boons.js';
+import { dailyDate, dailyResult, dailySeed, fetchBoard, submitScore } from './daily.js';
+import { isMuted, play, setMuted } from './audio.js';
 import { buyPerk, buySkill, legacyForRun, perkStatus, skillStatus, toRoman, xpNeeded } from './progression.js';
 import { drawChart, drawSpark } from './chart.js';
-import { bus, fmtMoney, fmtPct, fmtPrice, pick } from './util.js';
+import { bus, fmtMoney, fmtPct, fmtPrice, ppick } from './util.js';
 
 const $ = sel => document.querySelector(sel);
 const esc = str => String(str).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -37,6 +44,10 @@ export function initUI(h) {
     const b = e.target.closest('button[data-modal]');
     if (b) openModal(b.dataset.modal);
   });
+  const muteBtn = $('#btn-mute');
+  const paintMute = () => { muteBtn.textContent = isMuted() ? '🔇' : '🔊'; muteBtn.title = isMuted() ? 'Sound off' : 'Sound on'; };
+  muteBtn.addEventListener('click', () => { setMuted(!isMuted()); paintMute(); });
+  paintMute();
 
   $('#market-list').addEventListener('click', e => {
     const row = e.target.closest('.mrow');
@@ -98,6 +109,9 @@ export function initUI(h) {
     for (const a of G.s.assets) if (!old.includes(a.sym)) newlyListed.add(a.sym);
     openModal('actCleared', data);
   });
+  bus.on('creditorSays', showComms);
+  bus.on('bossStart', data => { pulseBody('flash-bad', 800); openModal('boss', data); });
+  bus.on('bossBeaten', () => pulseBody('flash', 800));
   bus.on('victory', () => openModal('victory'));
   bus.on('gameOver', () => openModal('gameOver'));
 }
@@ -112,7 +126,7 @@ function trade(side) {
   const amt = Number($('#amount').value);
   const err = openPosition(G.s, G.s.selected, side, amt, G.lev);
   if (err) showToast(err, 'bad');
-  else $('#amount').value = '';
+  else { $('#amount').value = ''; play('trade'); }
   render();
 }
 
@@ -153,7 +167,7 @@ function renderTop(s) {
   const due = dueRemaining(s);
   const left = daysUntilDeadline(s);
   $('#st-due').textContent = s.won ? 'FREE 🕊️' : due > 0 ? `${fmtMoney(due)} · ${left.toFixed(1)}d` : `PAID ✓ · ${left.toFixed(1)}d`;
-  $('#st-due-bar').style.width = `${Math.min(100, (1 - left / 7) * 100)}%`;
+  $('#st-due-bar').style.width = `${Math.min(100, (1 - left / weekDays(s)) * 100)}%`;
   const urgent = due > 0 && left < 1.5 && !s.won;
   $('.stat.due').classList.toggle('urgent', urgent);
   $('#btn-shark').classList.toggle('alert', urgent && due > s.cash);
@@ -168,6 +182,22 @@ function renderTop(s) {
   badge.hidden = s.skillPoints <= 0;
   badge.textContent = s.skillPoints;
   $('#act-title').innerHTML = `Act ${s.actIdx + 1}/${ACTS.length} · <b>${esc(act(s).title)}</b>`;
+  renderChips(s);
+}
+
+let chipsKey = '';
+function renderChips(s) {
+  const m = modifier(s);
+  const boss = bossDef(s);
+  const owned = BOONS.filter(b => boon(s, b.id) > 0);
+  const total = owned.reduce((n, b) => n + boon(s, b.id), 0);
+  const html = [
+    s.dailyRun ? `<button class="chip-daily" data-modal="build" title="Daily run ${esc(s.dailyRun)}">📅 DAILY</button>` : '',
+    m.id ? `<button class="chip-mod" data-modal="build" title="${esc(m.desc)}">${m.icon} ${esc(m.name)}</button>` : '',
+    boss ? `<button class="chip-boss" data-modal="build" title="${esc(boss.blurb)}">⚠ BOSS: ${esc(boss.name)}</button>` : '',
+    total ? `<button class="chip-boons" data-modal="build" title="Your boons">${owned.slice(0, 6).map(b => `<span class="ic">${b.icon}</span>`).join('')}${owned.length > 6 ? '…' : ''} ×${total}</button>` : '',
+  ].join('');
+  if (html !== chipsKey) { chipsKey = html; $('#hud-chips').innerHTML = html; }
 }
 
 function renderMarket(s) {
@@ -222,7 +252,7 @@ function renderChart(s) {
   const marks = [];
   for (const p of s.positions.filter(p => p.sym === a.sym)) {
     marks.push({ price: p.entry, color: '#ffcc33', label: `${p.side === 'long' ? 'L' : 'S'} ${p.lev}x entry` });
-    if (p.lev > 1) marks.push({ price: liquidationPrice(s, p), color: '#ff4d6d', label: skill(s, 'seatbelt') ? 'bail' : 'liq' });
+    if (p.lev > 1) marks.push({ price: liquidationPrice(s, p), color: '#ff4d6d', label: bailFloor(s) ? 'bail' : 'liq' });
   }
   drawChart($('#chart'), a, { marks, showMA: !!skill(s, 'chartist') });
 }
@@ -235,33 +265,33 @@ function renderTrade() {
   const all = [1, 2, 5, 10, 25];
   const levHtml = all.map(l => {
     const ok = opts.includes(l);
-    return `<button data-lev="${l}" class="${l === G.lev ? 'on' : ''} ${ok ? '' : 'locked'}" ${ok ? '' : 'disabled title="Unlock with the Leverage skill"'}>${ok ? '' : '🔒'}${l}x</button>`;
+    return `<button data-lev="${l}" class="${l === G.lev ? 'on' : ''} ${ok ? '' : 'locked'}" ${ok ? '' : 'disabled title="Locked: unlock it with the Leverage skill (or a boss week is capping it)"'}>${ok ? '' : '🔒'}${l}x</button>`;
   }).join('');
   if (levEl.dataset.html !== levHtml) { levEl.innerHTML = levHtml; levEl.dataset.html = levHtml; }
 
   const amt = Number($('#amount').value) || 0;
   const a = asset(s, s.selected);
-  const fee = amt * G.lev * feeRate(s);
+  const fee = openFee(s, amt, G.lev);
   const tooMuch = amt + fee > s.cash + 1e-6;
   const valid = amt > 0 && !tooMuch;
   let info = `Cash ${fmtMoney(s.cash)} · Fee ${(feeRate(s) * 100).toFixed(1)}%`;
   if (amt > 0) {
     info = `Exposure ${fmtMoney(amt * G.lev)} · Fee ${fmtMoney(fee)}`;
     if (G.lev > 1) {
-      const lossAllowed = skill(s, 'seatbelt') ? 0.6 : 1;
-      info += ` · Liq ≈ long ${fmtPrice(a.price * (1 - lossAllowed / G.lev))} / short ${fmtPrice(a.price * (1 + lossAllowed / G.lev))}`;
+      const allowed = lossAllowed(s);
+      info += ` · Liq ≈ long ${fmtPrice(a.price * (1 - allowed / G.lev))} / short ${fmtPrice(a.price * (1 + allowed / G.lev))}`;
     }
     if (tooMuch) info = `<span class="down">Not enough cash (max ${fmtMoney(maxMargin(s, G.lev))})</span>`;
   }
   $('#trade-info').innerHTML = info;
   $('#btn-long').disabled = !valid;
-  const canShort = !!skill(s, 'short');
+  const mayShort = canShort(s) && !shortBanned(s);
   const shortBtn = $('#btn-short');
-  shortBtn.disabled = !valid || !canShort;
-  shortBtn.textContent = canShort ? '▼ SHORT' : '🔒 SHORT';
-  shortBtn.title = canShort ? '' : 'Unlock Short Selling in the skill tree';
+  shortBtn.disabled = !valid || !mayShort;
+  shortBtn.textContent = shortBanned(s) ? '🚫 BANNED' : canShort(s) ? '▼ SHORT' : '🔒 SHORT';
+  shortBtn.title = shortBanned(s) ? 'Short selling is banned this boss week' : canShort(s) ? '' : 'Unlock Short Selling in the skill tree';
   const shillBtn = $('#btn-shill');
-  shillBtn.hidden = !skill(s, 'shill');
+  shillBtn.hidden = !shillCap(s);
   shillBtn.disabled = shillsLeft(s) <= 0;
   shillBtn.textContent = `📣 SHILL $${s.selected} (${shillsLeft(s)})`;
 }
@@ -296,7 +326,7 @@ function renderPositions(s) {
 }
 
 function renderWhispers(s) {
-  const has = skill(s, 'insider') || skill(s, 'rugdar');
+  const has = skill(s, 'insider') || skill(s, 'rugdar') || boon(s, 'tipster');
   $('#whispers-panel').hidden = !has;
   if (!has) return;
   const ws = visibleWhispers(s);
@@ -305,7 +335,7 @@ function renderWhispers(s) {
       const secs = (((e.fireAt - s.t) * 400) / Math.max(1, G.speed) / 1000).toFixed(0);
       const insider = skill(s, 'insider');
       const tag = insider >= 3 ? ` (${Math.round(e.conf * 100)}% sure)` : insider >= 2 ? ` [${confLabel(e.conf)}]` : '';
-      return `<div class="whisper ${e.type === 'rug' ? 'rug' : ''}"><b>in ~${secs}s:</b> ${esc(e.text)}<span class="conf">${tag}</span></div>`;
+      return `<div class="whisper ${e.type === 'rug' ? 'rug' : ''}"><b>in ~${secs}s:</b> ${esc(e.text)}<span class="conf">${tag}</span><div class="who">${sourceLabel(s, e.src)}</div></div>`;
     }).join('')
     : '<div class="empty">Your sources are quiet…</div>';
 }
@@ -318,9 +348,18 @@ function renderNews(s) {
   newsKey = key;
   $('#news').innerHTML = s.news.slice(0, 14).map((n, i) => `
     <div class="news ${n.tone}${fresh && i === 0 ? ' fresh' : ''}">
-      <div class="when">Day ${Math.floor(n.t / 60) + 1}${n.sym ? ' · $' + n.sym : ''}</div>
+      <div class="when">Day ${Math.floor(n.t / 60) + 1}${n.sym ? ' · $' + n.sym : ''}${n.src ? ` · <span class="who">${sourceLabel(s, n.src)}</span>` : ''}</div>
       ${esc(n.text)}
     </div>`).join('') || '<div class="empty">Waiting for something stupid to happen…</div>';
+}
+
+// "🧐 Dr. Penelope Quant (4✓ 1✗)": who said it, and how often they've been right so far this run.
+function sourceLabel(s, id) {
+  const src = SOURCES[id];
+  if (!src) return '';
+  const { right, wrong } = sourceRecord(s, id);
+  const rec = id !== 'boss' && right + wrong ? ` (${right}✓ ${wrong}✗)` : '';
+  return `${src.icon} ${esc(src.name)}${rec}`;
 }
 
 function renderTape(s) {
@@ -343,6 +382,16 @@ function showToast(msg, tone) {
   setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, 3800);
 }
 
+function showComms({ face, name, text, key }) {
+  const box = $('#comms');
+  const el = document.createElement('div');
+  el.className = `comm ${key === 'strike' ? 'strike' : key === 'paid' ? 'paid' : ''}`;
+  el.innerHTML = `<div class="face">${face}</div><div><div class="who">${esc(name)}</div><div class="txt">${esc(text)}</div></div>`;
+  box.appendChild(el);
+  while (box.children.length > 3) box.firstChild.remove();
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 450); }, 7500);
+}
+
 function pulseBody(cls, ms) {
   document.body.classList.remove(cls);
   void document.body.offsetWidth; // restart animation
@@ -354,7 +403,7 @@ function pulseBody(cls, ms) {
 // modals
 // =====================================================================
 let modalData = null;
-const NON_CLOSABLE = new Set(['gameOver', 'victory']);
+const NON_CLOSABLE = new Set(['gameOver', 'victory', 'boon']);
 const isClosable = () => !NON_CLOSABLE.has(G.modal) && !(G.modal === 'legacy' && G.s.over);
 
 export function openModal(name, data = null) {
@@ -362,6 +411,17 @@ export function openModal(name, data = null) {
   modalData = data;
   $('#modal-root').hidden = false;
   renderModal();
+  if (name === 'daily') loadBoard(dailyDate());
+  else if (name === 'gameOver' && G.s.dailyRun) loadBoard(G.s.dailyRun);
+}
+
+async function loadBoard(date) {
+  const modal = G.modal;
+  const data = (modalData ||= {});
+  data.loading = true;
+  try { data.board = await fetchBoard(date); data.err = null; } catch { data.err = 'Leaderboard unavailable right now.'; }
+  data.loading = false;
+  if (G.modal === modal && modalData === data) renderModal();
 }
 
 export function closeModal() {
@@ -386,11 +446,13 @@ const MODALS = {
     return `
       <div class="shark-head"><div class="shark-face">${a.face}</div>
       <div><h1>${esc(a.title)}</h1><p class="lead">${esc(a.intro)}</p></div></div>
-      <p>Every <b>7 days</b> you owe a payment of <b class="gold">${fmtMoney(s.weeklyDue)}</b>. Interest grows the debt <b>daily</b>.
+      ${runBanner(s)}
+      <p>Every <b>${weekDays(s)} days</b> you owe a payment of <b class="gold">${fmtMoney(s.weeklyDue)}</b>. Interest grows the debt <b>daily</b>.
       Miss a payment and you get a strike (☠). <b>${s.maxStrikes} strikes</b> and it's over.</p>
       <p>Pay off the whole debt to reach the next act. Trade, level up, buy skills, and maybe sell an organ.</p>
       <div class="row"><button class="btn primary" data-act="close">LET'S GAMBLE 🎲</button>
-      <button class="btn" data-act="open" data-modal="help">How to play</button></div>`;
+      <button class="btn" data-act="open" data-modal="help">How to play</button>
+      ${!s.dailyRun && s.t === 0 && !G.meta.dailies[dailyDate()] ? '<button class="btn" data-act="open" data-modal="daily">📅 Play today\'s Daily instead</button>' : ''}</div>`;
   },
 
   help() {
@@ -411,6 +473,14 @@ const MODALS = {
       <h3>Progression</h3>
       <p>You earn <b>XP</b> from trades, profits, payments, and from getting liquidated (it teaches you a lot). Each level gives a <b>skill point</b>.
       When a run ends you earn <b>Legacy</b>, which buys permanent perks for future runs.</p>
+      <h3>Boons, modifiers and boss weeks</h3>
+      <p>Every run rolls one <b>modifier</b> (a twist like "Eternal Bull" or "Fake News Era"). Each time you make a payment you pick <b>1 of 3 boons</b>
+      that last for the run. Clearing an act or beating a boss week offers better ones.</p>
+      <p>Once per act, near the end, the creditor starts a <b>boss week</b>: a scripted event with its own rules (higher interest, fee hikes, a shorting ban...).
+      The intro shows what is coming. Make the payment that week to beat it.</p>
+      <p>Rumors come from <b>named sources</b>. Each has a track record this run (✓ right / ✗ wrong). Some are reliable. Some are Chad.</p>
+      <h3>Daily run</h3>
+      <p>Everybody gets the same seed each day (UTC): same market, modifier, boss targets and boon offers. One attempt per day. Your score is your <b>peak net worth</b>, ranked on the daily leaderboard.</p>
       <h3>Controls</h3>
       <p><b>Space</b> pause · <b>1/2/4</b> speed · <b>Enter</b> in the amount box = long · <b>Esc</b> close. Opening any menu pauses the market.</p>
       <div class="row"><button class="btn primary" data-act="close">Got it</button></div>`;
@@ -446,7 +516,7 @@ const MODALS = {
     const pd = paydayAmount(s);
     return `
       <div class="shark-head"><div class="shark-face">${a.face}</div>
-        <div><h1>${esc(a.title)}</h1><p class="lead">"${esc(pick(SHARK_LINES))}"</p></div></div>
+        <div><h1>${esc(a.title)}</h1><p class="lead">"${esc(idleLine(s))}"</p></div></div>
       <div class="kv">
         <div><label>Total debt</label><b class="down">${fmtMoney(s.debt)}</b></div>
         <div><label>Interest / day</label><b>${(interestRate(s) * 100).toFixed(2)}%</b></div>
@@ -498,6 +568,99 @@ const MODALS = {
       </div>`;
   },
 
+  boon(s) {
+    const offer = currentOffer(s);
+    if (!offer) return '<h1>Nothing on offer</h1><div class="row"><button class="btn primary" data-act="close-force">OK</button></div>';
+    const head = {
+      week: ['💼 PAYMENT MADE', 'Pick one boon. It lasts for the whole run.'],
+      boss: ['🏆 BOSS WEEK SURVIVED', 'The creditor is rattled. Pick a better boon.'],
+      act: ['💰 DEBT CLEARED', 'A fresh start and a better boon. Pick one.'],
+    }[offer.src];
+    return `
+      <h1>${head[0]}</h1>
+      <p class="lead">${head[1]}${s.boonQueue.length > 1 ? ` <span class="muted">(${s.boonQueue.length - 1} more waiting)</span>` : ''}</p>
+      <div class="boons">
+        ${offer.ids.map(id => {
+          const def = BOONS.find(b => b.id === id);
+          const have = boon(s, id);
+          return `<button class="boon-card ${def.rarity}" data-act="boon" data-id="${id}">
+            <span class="rar">${def.rarity}</span><span class="ic">${def.icon}</span>
+            <span class="nm">${esc(def.name)}</span><span class="ds">${esc(def.desc)}</span>
+            ${have ? `<span class="own">You have ×${have}</span>` : ''}</button>`;
+        }).join('')}
+      </div>
+      <div class="row"><button class="btn" data-act="boon-skip">Pass (+75 XP)</button></div>`;
+  },
+
+  boss(s, d) {
+    const def = d?.def || bossDef(s);
+    if (!def) return '<h1>No boss</h1>';
+    const fx = def.fx || {};
+    const rules = [
+      fx.interestMul && `Interest ×${fx.interestMul}`, fx.feeMul && `Trading fees ×${fx.feeMul}`, fx.volMul && `Volatility ×${fx.volMul}`,
+      fx.levCap && `Leverage capped at ${fx.levCap}x`, fx.shortBan && 'Short selling banned',
+    ].filter(Boolean);
+    return `
+      <div class="shark-head"><div class="shark-face">${act(s).face}</div>
+        <div><div class="modal-tag" style="border-color:var(--down);color:var(--down)">⚠ BOSS WEEK</div>
+        <h1>${esc(def.name)}</h1><p class="lead">${esc(def.line)}</p></div></div>
+      <div class="boss-banner">
+        <b>${esc(def.blurb)}</b>
+        ${rules.length ? `<ul>${rules.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
+        <h3 style="margin-top:12px">What is coming</h3>
+        <ul>${def.script.map(x => `<li><b>Day ${x.day}:</b> ${esc(x.hint)}</li>`).join('')}</ul>
+      </div>
+      <p>Make this week's payment (${fmtMoney(s.weeklyDue)}) to beat it. You get bonus XP and a better boon.</p>
+      <div class="row"><button class="btn primary" data-act="close">Bring it on</button></div>`;
+  },
+
+  build(s) {
+    const m = modifier(s);
+    const boss = bossDef(s);
+    const owned = BOONS.filter(b => boon(s, b.id) > 0);
+    return `
+      <h1>🎒 This run</h1>
+      ${s.dailyRun ? `<div class="modal-tag">📅 DAILY ${esc(s.dailyRun)}</div>` : ''}
+      ${m.id ? `<div class="modbox"><b>${m.icon} ${esc(m.name)}</b><div class="muted">${esc(m.desc)}</div></div>` : ''}
+      ${boss ? `<div class="boss-banner"><b>⚠ BOSS WEEK: ${esc(boss.name)}</b><div>${esc(boss.blurb)}</div></div>` : ''}
+      <h3>Boons (${owned.reduce((n, b) => n + boon(s, b.id), 0)})</h3>
+      ${owned.length ? `<div class="build-list">${owned.map(b => `<div class="build-item"><b>${b.icon} ${esc(b.name)}${boon(s, b.id) > 1 ? ` ×${boon(s, b.id)}` : ''}</b><small>${esc(b.desc)}</small></div>`).join('')}</div>`
+        : '<p class="muted">None yet. Make a payment to pick one.</p>'}
+      <h3>Who to trust</h3>
+      ${Object.entries(SOURCES).filter(([id]) => id !== 'boss').map(([id, src]) => {
+        const r = sourceRecord(s, id);
+        return `<div class="src-row"><span>${src.icon}</span><div><b>${esc(src.name)}</b><small>${esc(src.bio)}</small></div>
+          <span class="rec"><span class="up">${r.right}✓</span> <span class="down">${r.wrong}✗</span></span></div>`;
+      }).join('')}
+      <div class="row" style="margin-top:14px"><button class="btn primary" data-act="close">Close</button></div>`;
+  },
+
+  daily(s, d) {
+    const date = dailyDate();
+    const rec = G.meta.dailies[date];
+    const m = MODIFIERS.find(x => x.id === modifierForSeed(dailySeed(date)));
+    const busy = !s.over && s.t > 0 && !(s.dailyRun === date);
+    let status;
+    if (!rec) {
+      status = busy
+        ? '<p class="muted">You have a run in progress. Finish it or abandon it (👑 Legacy) before starting the Daily.</p>'
+        : `<p>One attempt per day. Same seed for everyone: same market, same modifier, same boss targets, same boon offers. Your score is your <b>peak net worth</b>.</p>
+           <div class="row"><button class="btn primary" data-act="daily-start">START TODAY'S RUN</button></div>`;
+    } else if (rec.status === 'active') {
+      status = s.dailyRun === date && !s.over
+        ? '<p class="gold">Your daily run is in progress. Close this window and keep trading.</p>'
+        : '<p class="muted">Today\'s attempt was abandoned. Come back tomorrow.</p>';
+    } else {
+      status = dailyBlock(date, d);
+    }
+    return `
+      <h1>📅 Daily Run</h1>
+      <p class="muted">${esc(date)} (UTC) · resets in ${hoursToReset()}h</p>
+      ${m ? `<div class="modbox"><b>Today's modifier: ${m.icon} ${esc(m.name)}</b><div class="muted">${esc(m.desc)}</div></div>` : ''}
+      ${status}
+      ${rec?.status === 'done' ? '' : `<h3>Today's leaderboard</h3>${boardHtml(d)}`}`;
+  },
+
   legacy(s) {
     const m = G.meta;
     const over = s.over;
@@ -528,6 +691,7 @@ const MODALS = {
     return `
       <h1>☠ STRIKE ${s.strikes}/${s.maxStrikes}</h1>
       <p class="lead">You missed the payment. ${esc(d.threat)}</p>
+      ${d.line ? `<p class="muted">“${esc(d.line)}”</p>` : ''}
       <p>They took all your cash (${fmtMoney(d.taken)}) and added a <b class="down">${fmtMoney(d.penalty)}</b> late fee to your debt.</p>
       <p class="muted">New weekly payment: ${fmtMoney(s.weeklyDue)}. Maybe look at the pawn shop.</p>
       <div class="row"><button class="btn primary" data-act="close">I've learned nothing</button></div>`;
@@ -554,12 +718,13 @@ const MODALS = {
       </div>`;
   },
 
-  gameOver(s) {
+  gameOver(s, d) {
     return `
       <h1>GAME OVER</h1>
       <p class="lead">${esc(s.overReason || 'It is over.')}</p>
       ${statsBlock(s)}
       <p>Legacy earned: <span class="legacy-big">+${s.legacyEarned ?? 0} ✦</span></p>
+      ${s.dailyRun ? dailyBlock(s.dailyRun, d) : ''}
       <div class="row">
         <button class="btn primary" data-act="newrun">NEW RUN</button>
         <button class="btn" data-act="open" data-modal="legacy">Spend Legacy (${G.meta.legacy} ✦)</button>
@@ -567,13 +732,6 @@ const MODALS = {
   },
 };
 
-const SHARK_LINES = [
-  'Nice place you got here. Be a shame if it got foreclosed.',
-  'I believe in you. Financially. Conditionally.',
-  'Interest is just love with a percentage.',
-  'You look like a guy who pays on time. Prove me right.',
-  'My guy says you were at the casino again. Explain.',
-];
 
 function statsBlock(s) {
   const st = s.stats;
@@ -587,7 +745,47 @@ function statsBlock(s) {
     <div><label>Trades (W/L)</label><b>${st.trades} (${st.wins}/${st.losses})</b></div>
     <div><label>Liquidations</label><b class="down">${st.liquidations}</b></div>
     <div><label>Casino net</label><b class="${st.casinoNet >= 0 ? 'up' : 'down'}">${fmtMoney(st.casinoNet, { sign: true })}</b></div>
+    <div><label>Bosses beaten</label><b>${st.bossesBeaten || 0}</b></div>
+    <div><label>Boons</label><b>${Object.values(s.boons || {}).reduce((x, y) => x + y, 0)}</b></div>
+    <div><label>Modifier</label><b>${modifier(s).id ? modifier(s).icon + ' ' + esc(modifier(s).name) : '—'}</b></div>
   </div>`;
+}
+
+
+function hoursToReset() {
+  const d = new Date();
+  return Math.max(1, Math.ceil((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) - d.getTime()) / 3_600_000));
+}
+
+// Banner at the top of a run's intro: the modifier it rolled, and whether it's the Daily.
+function runBanner(s) {
+  const m = modifier(s);
+  return `${s.dailyRun ? `<div class="modal-tag">📅 DAILY RUN ${esc(s.dailyRun)}</div>` : ''}
+    ${m.id ? `<div class="modbox"><b>This run: ${m.icon} ${esc(m.name)}</b><div class="muted">${esc(m.desc)}</div></div>` : ''}`;
+}
+
+function boardHtml(d) {
+  if (d?.err) return `<p class="muted">${esc(d.err)} Your run still counts locally.</p>`;
+  if (!d?.board) return '<p class="muted">Loading the leaderboard…</p>';
+  const rows = d.board.entries;
+  if (!rows.length) return '<p class="muted">Nobody has posted a score yet. Be first.</p>';
+  return `<table class="board"><thead><tr><th>#</th><th>Name</th><th class="r">Peak net worth</th><th class="r">Act</th><th class="r">Days</th><th></th></tr></thead><tbody>
+    ${rows.map((r, i) => `<tr class="${r.you ? 'you' : ''}"><td>${i + 1}</td><td>${esc(r.name)}</td><td class="r">${fmtMoney(r.score)}</td>
+      <td class="r">${r.act}</td><td class="r">${r.days}</td><td>${(MODIFIERS.find(m => m.id === r.modifier) || {}).icon || ''}${r.won ? ' 🏆' : ''}</td></tr>`).join('')}
+    </tbody></table><p class="muted">${d.board.total} player${d.board.total === 1 ? '' : 's'} today</p>`;
+}
+
+// Result + submit form for a finished Daily run, followed by the leaderboard.
+function dailyBlock(date, d) {
+  const rec = G.meta.dailies[date];
+  if (!rec || rec.status !== 'done') return '';
+  const form = rec.submitted
+    ? `<p class="up">Score posted${rec.rank ? ` · you ranked #${rec.rank}` : ''}.</p>`
+    : `<div class="row"><label class="muted">Name</label><input type="text" id="daily-name" maxlength="16" placeholder="Anonymous Degen" value="${esc(G.meta.name || '')}" />
+        <button class="btn primary" data-act="daily-submit" data-date="${esc(date)}">Post score</button></div>`;
+  return `<h3>📅 Daily ${esc(date)}</h3>
+    <p>Peak net worth: <b class="gold">${fmtMoney(rec.score)}</b> · Act ${rec.act} · ${rec.days} days · level ${rec.level}</p>
+    ${form}${boardHtml(d)}`;
 }
 
 // ---------------------------------------------------------------------
@@ -611,6 +809,10 @@ function onModalClick(e) {
     case 'payday': paydayLoan(s); break;
     case 'pawn': pawn(s, b.dataset.id); break;
     case 'newrun': hooks.newRun(); return;
+    case 'boon': if (takeBoon(s, b.dataset.id)) closeModal(); return;
+    case 'boon-skip': skipBoon(s); closeModal(); return;
+    case 'daily-start': hooks.startDaily(); return;
+    case 'daily-submit': return submitDaily(b);
     case 'retire': hooks.endRun('You retired as a legend of degenerate finance.'); return;
     case 'abandon':
       if (!abandonArmed) { abandonArmed = true; b.textContent = 'Click again to confirm. No refunds.'; return; }
@@ -631,6 +833,27 @@ function onModalClick(e) {
   render();
 }
 
+function submitDaily(btn) {
+  const date = btn.dataset.date;
+  const rec = G.meta.dailies[date];
+  const name = ($('#daily-name')?.value || '').trim();
+  G.meta.name = name;
+  btn.disabled = true;
+  btn.textContent = 'Posting…';
+  submitScore(G.meta, date, rec, name)
+    .then(board => {
+      rec.submitted = true;
+      rec.rank = board.rank;
+      hooks.saveMeta();
+      modalData = { ...(modalData || {}), board, err: null };
+      renderModal();
+    })
+    .catch(() => {
+      modalData = { ...(modalData || {}), err: 'Could not reach the leaderboard. Try again in a moment.' };
+      renderModal();
+    });
+}
+
 function currentStake() {
   return Number($('#stake').value) || 0;
 }
@@ -648,7 +871,7 @@ function doSpin() {
   let n = 0;
   const iv = setInterval(() => {
     n++;
-    cells.forEach((c, i) => { c.textContent = n > 6 + i * 3 ? res.reels[i] : pick(REELS); });
+    cells.forEach((c, i) => { c.textContent = n > 6 + i * 3 ? res.reels[i] : ppick(REELS); });
     if (n > 13) {
       clearInterval(iv);
       reelsEl.classList.remove('spinning');

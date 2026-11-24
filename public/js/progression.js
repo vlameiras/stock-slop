@@ -1,12 +1,13 @@
 import { SKILLS, PERKS } from './data.js';
 import { bus, toast } from './util.js';
 import { act } from './state.js';
+import { boon, modifier } from './fx.js';
 
 export const xpNeeded = level => Math.round(60 * Math.pow(level, 1.35));
 
 export function gainXP(s, amount) {
   if (amount <= 0) return;
-  s.xp += amount * s.xpMult;
+  s.xp += amount * s.xpMult * (1 + 0.3 * boon(s, 'xpboost'));
   while (s.xp >= xpNeeded(s.level)) {
     s.xp -= xpNeeded(s.level);
     s.level++;
@@ -60,7 +61,8 @@ export function buyPerk(meta, id) {
 
 export function legacyForRun(s) {
   const nw = Math.max(1, s.stats.peakNetWorth);
-  return Math.floor(s.level * 1.5 + s.stats.actsCleared * 10 + Math.log10(nw) * 2 + (s.won ? 50 : 0));
+  const base = s.level * 1.5 + s.stats.actsCleared * 10 + Math.log10(nw) * 2 + (s.won ? 50 : 0);
+  return Math.floor(base * (modifier(s).legacyMul ?? 1));
 }
 
 export const toRoman = n => ['', 'I', 'II', 'III', 'IV', 'V'][n] || String(n);

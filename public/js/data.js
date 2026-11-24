@@ -154,3 +154,210 @@ export const HEADLINES = {
     'Breaking: nothing happened. Markets react anyway.',
   ],
 };
+
+// =====================================================================
+// Creditor voices: one set of lines per act (same order as ACTS).
+// Keys: paid (you paid in full by the deadline), collected (they took it from your wallet), strike,
+// warn (the day before the deadline, {due} = what you still owe), idle (flavor in the Loan Shark screen).
+// =====================================================================
+export const VOICES = [
+  { // Uncle Sal
+    paid: ['You paid on time. I like you. I like you the way I like my fingers: all ten.', 'Good kid. Go eat a sandwich. You look thin.'],
+    collected: ['I took it from your wallet myself. You\'re welcome.', 'Saved you the trouble of handing it over. Same result.'],
+    strike: ['Sal sends his cousin. The cousin has a bat. The bat is named Kevin.', 'Sal: "Don\'t make me do the voice."'],
+    warn: ['Sal: "Tomorrow, kid. I\'m bringing {due} worth of patience. It\'s running out."', 'Text from Sal: "tmrw. {due}. dont forget. or do. i like a challenge"'],
+    idle: ['Nice place you got here. Be a shame if it got foreclosed.', 'I believe in you. Financially. Conditionally.', 'Interest is just love with a percentage.', 'My guy says you were at the casino again. Explain.'],
+  },
+  { // The Twins
+    paid: ['LEFT TWIN: "Paid." RIGHT TWIN: "On time." BOTH: "Suspicious."', 'RIGHT TWIN: "We like you." LEFT TWIN: "We like you more than the last guy." RIGHT TWIN: "He is still looking for his shoe."'],
+    collected: ['LEFT TWIN: "We helped ourselves." RIGHT TWIN: "To your wallet." LEFT TWIN: "It was open."', 'RIGHT TWIN: "Automatic withdrawal." LEFT TWIN: "You signed." RIGHT TWIN: "Page 41."'],
+    strike: ['LEFT TWIN: "We are disappointed." RIGHT TWIN: "We are also taking your left shoe."', 'RIGHT TWIN: "Nothing personal." LEFT TWIN: "It is a little personal."'],
+    warn: ['LEFT TWIN: "Tomorrow." RIGHT TWIN: "{due}." BOTH: "Smile."', 'RIGHT TWIN: "A reminder." LEFT TWIN: "A friendly one." RIGHT TWIN: "{due}. Tomorrow."'],
+    idle: ['LEFT TWIN: "We are very proud of you." RIGHT TWIN: "Financially."', 'RIGHT TWIN: "We have the same face." LEFT TWIN: "We have the same terms."', 'LEFT TWIN: "Do you want tea?" RIGHT TWIN: "It is not free."'],
+  },
+  { // MegaBank
+    paid: ['RE: Your Payment. Thank you for choosing MegaBank. You have been enrolled in 3 premium services.', 'Congratulations! Your on-time payment qualifies you for a "Valued Customer" email footer.'],
+    collected: ['NOTICE: We have "proactively debited" your account. A processing fee has been added to the processing fee.', 'RE: RE: Funds Collected. Your satisfaction is not guaranteed. Our satisfaction is.'],
+    strike: ['FINAL NOTICE (3 of 3 of 9): Your account is in "elevated vibes risk". A late fee has been applied.', 'URGENT: We regret to inform you that regret is now a billable service.'],
+    warn: ['REMINDER: {due} is due tomorrow. Click here to pay. Click here to learn about paying. Click here.', 'Subject: Action Required (not optional). {due} due tomorrow. Warm regards, Compliance.'],
+    idle: ['Your call is important to us. Please hold. The hold fee is $9.99.', 'We value your feedback. We have deleted your feedback.', 'MegaBank: because you have nowhere else to go.'],
+  },
+  { // The Syndicate
+    paid: ['FAX #4471: PAYMENT RECEIVED. THE MEN IN SUNGLASSES ARE PLEASED. NO FURTHER ACTION.', 'FAX #4472: GOOD. YOU MAY KEEP YOUR KNEECAPS FOR ANOTHER WEEK.'],
+    collected: ['FAX #4473: WE HAVE RECOVERED {due}. THE FAX MACHINE SIGHS WITH RELIEF.', 'FAX #4474: A MAN WAS IN YOUR APARTMENT. HE TOOK ONLY WHAT WAS OURS.'],
+    strike: ['FAX #4475: YOU HAVE FAILED TO PAY. A MAN IS STANDING VERY CLOSE TO YOU NOW. DO NOT TURN AROUND.', 'FAX #4476: WE ARE NOT ANGRY. WE DO NOT HAVE THAT FEATURE. WE HAVE OTHER FEATURES.'],
+    warn: ['FAX #4477: TOMORROW. {due}. SUNGLASSES WILL ATTEND.', 'FAX #4478: A REMINDER FROM PEOPLE WHO DO NOT SEND REMINDERS. {due}. TOMORROW.'],
+    idle: ['FAX #4400: WE HAVE BEEN WATCHING YOUR TRADES. THEY ARE EMBARRASSING.', 'FAX #4401: THE SYNDICATE DOES NOT HAVE A LOGO. THE SYNDICATE HAS A POINT OF VIEW.', 'FAX #4402: PLEASE STOP REPLYING TO THIS NUMBER.'],
+  },
+  { // The Central Bank
+    paid: ['PRESS RELEASE: The Bank notes with measured satisfaction that you paid. Markets are "reassured".', 'STATEMENT: The Committee has reviewed your payment and found it "adequate, transitory".'],
+    collected: ['PRESS RELEASE: The Bank has exercised its right to take your money. This is called "policy".', 'STATEMENT: Funds were collected "in the public interest". The public is us.'],
+    strike: ['PRESS RELEASE: You missed a payment. The Bank prints a little more money just to spite you.', 'STATEMENT: The Committee is "monitoring the situation". The situation is you.'],
+    warn: ['ADVISORY: {due} falls due tomorrow. The Bank would prefer not to be "forced to act". It would not prefer that.', 'MEMO: Forward guidance on {due}: it is due. Tomorrow. That is the guidance.'],
+    idle: ['The Bank is independent. Of everything. Including you.', 'Inflation is "under control". By that we mean we control it.', 'Please direct all complaints to the shredder.'],
+  },
+];
+
+// =====================================================================
+// News personalities. Every rumor has a source, and each source has a track record you can learn.
+// `fake` = how often a rumor from them never happens. `types` = event types they report.
+// Quote templates: {name} {sym} {sector}. Quotes are shown as the headline.
+// =====================================================================
+export const SOURCES = {
+  chad: {
+    icon: '🤳', name: 'Chad Brokerson', bio: 'Crypto influencer. 41k followers, 40.9k bots. Never sells, only "reloads".',
+    fake: 0.5, types: ['pump', 'moon'],
+    quotes: {
+      pump: ['${sym} is about to go PARABOLIC. Not financial advice. Definitely financial advice.', 'Loaded the boat on ${sym}. You are either early or you are exit liquidity. 🚀'],
+      moon: ['ONE MILLION by Friday. ${sym}. Screenshot this tweet.', '${sym} is the next 1000x and I will not be taking questions.'],
+    },
+    fizzle: ['Chad Brokerson deletes his ${sym} tweet. Account now "private".', 'Chad Brokerson was wrong about ${sym}. Chad Brokerson is selling a course about it.'],
+  },
+  penelope: {
+    icon: '🧐', name: 'Dr. Penelope Quant', bio: 'Sell-side analyst. Has a PhD and a spreadsheet. Annoyingly often right.',
+    fake: 0.12, types: ['pump', 'dump', 'sectorUp', 'sectorDown'],
+    quotes: {
+      pump: ['Upgrading {name} to OVERWEIGHT. Price target: "higher".', 'My model, which I built last night, likes ${sym}.'],
+      dump: ['Downgrading {name} to SELL. The spreadsheet has turned red.', '{name} fundamentals are, and I say this carefully, a vibe.'],
+      sectorUp: ['{sector}: we see upside. Confidence 80%, error bars 100%.'],
+      sectorDown: ['{sector} looks stretched. Rubber band analogy attached.'],
+    },
+    fizzle: ['Dr. Penelope Quant revises the ${sym} note: "Ignore previous note."', 'Dr. Penelope Quant\'s ${sym} call misses. She blames "exogenous vibes".'],
+  },
+  dave: {
+    icon: '🕵️', name: '"Deep Throat" Dave', bio: 'Anonymous insider. His name is Dave and he is on the website.',
+    fake: 0.28, types: ['dump', 'rug'],
+    quotes: {
+      dump: ['My guy at {name} says the books are... interesting. Very interesting.', 'Do not ask how I know. Get out of ${sym}.'],
+      rug: ['${sym} devs just moved the liquidity. I said nothing. Goodbye.', 'I know a guy. The guy says ${sym} is toast.'],
+    },
+    fizzle: ['"Deep Throat" Dave\'s source on ${sym} turns out to be his barber.', 'Dave\'s ${sym} tip fizzles. Dave claims it was "a test".'],
+  },
+  mike: {
+    icon: '🎙️', name: "Big Mike's Money Podcast", bio: 'Three hours a day, zero research. Occasionally lucky.',
+    fake: 0.35, types: ['pump', 'dump', 'rug', 'sectorUp', 'sectorDown', 'noise'],
+    quotes: {
+      pump: ['Big Mike: "I got a feeling about ${sym}. In my gut. Mike\'s gut."', 'Big Mike: "${sym} is a BUY. I own none, but you should."'],
+      dump: ['Big Mike: "I\'m hearing {name} is cooked. Just hearing. From a guy."', 'Big Mike: "Sell ${sym}. Or don\'t. Smash that like button."'],
+      rug: ['Big Mike: "${sym}? Total rug. I can smell it. I smell it on the show."'],
+      sectorUp: ['Big Mike: "{sector} is going to rip. Call it intuition."'],
+      sectorDown: ['Big Mike: "{sector} is a house of cards. Sponsored by CardCo."'],
+    },
+    fizzle: ['Big Mike apologises for the ${sym} call. Then reads an ad for mattresses.', 'Big Mike\'s ${sym} gut feeling "was probably lunch".'],
+  },
+  dennis: {
+    icon: '🐸', name: 'u/DiamondHandsDennis', bio: 'Reddit. All-in on everything since 2021. Has never once been right about timing.',
+    fake: 0.55, types: ['pump', 'moon'],
+    quotes: {
+      pump: ['DD: ${sym} is undervalued. I have a crayon chart. Position: ALL OF IT.', 'Why ${sym} is the play (a thread, 41 parts).'],
+      moon: ['${sym} short squeeze incoming. I can feel it in my bones and my margin account.', 'YOLO update: ${sym} to the MOON. Wife\'s boyfriend agrees.'],
+    },
+    fizzle: ['u/DiamondHandsDennis posts ${sym} loss porn. Gets 40k upvotes.', 'u/DiamondHandsDennis: "${sym} is NOT a rug. I am simply down 94%."'],
+  },
+  linda: {
+    icon: '🏛️', name: 'Linda, Dept. of Reassurance', bio: 'Official spokesperson. Statements are always accurate. Statements are rarely helpful.',
+    fake: 0, types: ['marketUp', 'marketDown', 'noise'],
+    quotes: {
+      marketUp: ['Linda: "The economy is fine. Please stop looking at it."', 'Linda: "Consumer confidence is up. We asked a consumer."'],
+      marketDown: ['Linda: "This is a healthy correction. The health is in the correction."', 'Linda: "Nobody panic. We are panicking responsibly."'],
+    },
+    fizzle: ['Linda: "That was never said."'],
+  },
+  boss: { icon: '⚠️', name: 'BOSS WEEK', bio: 'A creditor is making their move.', fake: 0, types: [], quotes: {}, fizzle: [] },
+};
+
+// =====================================================================
+// Run modifiers: one is rolled at the start of every run (the Daily run rolls the same one for everybody).
+// Fields: drift, volMul, feeMul, cashMul, xpMul, interestMul, dueMul, weekDays, fakeAdd, typeW,
+// startSkills, startSP, strikeAdj, legacyMul, profitTax.
+// =====================================================================
+export const MODIFIERS = [
+  { id: 'bull', icon: '🐂', name: 'Eternal Bull', desc: 'Prices drift up all run. Fees are tripled.', drift: 0.0006, feeMul: 3 },
+  { id: 'bear', icon: '🐻', name: 'Bear Winter', desc: 'Prices drift down all run and you start with Short Selling, but creditors smell blood: interest +25%.', drift: -0.0006, startSkills: { short: 1 }, interestMul: 1.25 },
+  { id: 'madness', icon: '🔥', name: 'Margin Madness', desc: 'Start with 10x leverage unlocked, but with 40% of the cash and 50% higher fees.', startSkills: { leverage: 3 }, cashMul: 0.4, feeMul: 1.5 },
+  { id: 'meme', icon: '🐕', name: 'Memecoin Summer', desc: 'Rug pulls and moonshots are 3x more common.', typeW: { rug: 3, moon: 3 } },
+  { id: 'fakenews', icon: '🤥', name: 'Fake News Era', desc: '20% more rumors are fake. You start with Insider Whispers I.', fakeAdd: 0.2, startSkills: { insider: 1 } },
+  { id: 'sprint', icon: '⏱️', name: 'Sprint Weeks', desc: 'Weeks are 5 days long. Weekly payments and interest are 30% lower.', weekDays: 5, dueMul: 0.7, interestMul: 0.7 },
+  { id: 'spoon', icon: '🥄', name: 'Silver Spoon', desc: 'Start with 2x the cash. Creditors know: weekly payments are 15% higher, and you earn 30% less XP.', cashMul: 2, xpMul: 0.7, dueMul: 1.15 },
+  { id: 'tax', icon: '🧾', name: 'Tax Season', desc: 'Volatility is 25% lower. Profits are taxed 10%.', volMul: 0.75, profitTax: 0.1 },
+  { id: 'storm', icon: '🌪️', name: 'Volatility Storm', desc: 'Volatility is 35% higher. You earn 50% more XP.', volMul: 1.35, xpMul: 1.5 },
+  { id: 'gambler', icon: '🎲', name: 'Legacy Gambler', desc: 'Only 2 strikes (before perks). Legacy earned is 1.5x.', strikeAdj: -1, legacyMul: 1.5 },
+];
+
+// =====================================================================
+// Boss weeks: once per act, when you get close to the end, the creditor makes a scripted move.
+// `fx` applies for the week: interestMul, feeMul, volMul, levCap, shortBan.
+// `script` entries fire `day` days after the week starts. `target`: stock | crypto | meme | any | prev (same asset as the last one).
+// =====================================================================
+export const BOSSES = [
+  { name: 'The Fix Is In', line: 'Sal: "I got a tip for you, kid. A real one. Would I lie to you? Don\'t answer that."',
+    blurb: 'Sal doubles your interest and "gives" you a tip. What goes up on his say-so comes down on his arrest.',
+    fx: { interestMul: 2 },
+    script: [
+      { day: 2, type: 'pump', target: 'stock', hint: 'a stock pumps on Sal\'s tip', text: 'Sal\'s cousin "has a feeling" about {name}. Sal\'s cousin is never wrong. Sal\'s cousin is in prison.' },
+      { day: 5, type: 'dump', target: 'prev', hint: 'the same stock collapses', text: 'The fix is exposed. {name} craters as Sal\'s cousin is arrested again.' },
+    ] },
+  { name: 'Good Cop, Bad Cop', line: 'LEFT TWIN: "We have a surprise." RIGHT TWIN: "It is two surprises." LEFT TWIN: "They disagree."',
+    blurb: 'The Twins whipsaw the whole market: up, down, up. Volatility is 30% higher all week.',
+    fx: { volMul: 1.3 },
+    script: [
+      { day: 2, type: 'marketUp', hint: 'the market rallies (good cop)', text: 'GOOD COP: "Everything is wonderful. Buy things."' },
+      { day: 4, type: 'marketDown', hint: 'the market dumps (bad cop)', text: 'BAD COP: "Actually, sell everything. Immediately."' },
+      { day: 6, type: 'marketUp', hint: 'the market bounces', text: 'Both Twins: "We were never here."' },
+    ] },
+  { name: 'Fee Hike Quarter', line: 'Subject: Exciting Changes To Your Account (Please Read). We have changed everything.',
+    blurb: 'Trading fees are tripled all week, and MegaBank "restructures" two sectors.',
+    fx: { feeMul: 3 },
+    script: [
+      { day: 3, type: 'sectorDown', sector: 'finance', hint: 'Finance stocks fall', text: 'MegaBank "restructures" {sector}. Restructure means "lays off the vibes".' },
+      { day: 5, type: 'sectorDown', sector: 'crypto', hint: 'Crypto falls', text: 'MegaBank announces a "crypto handling fee" on all {sector} assets. {sector} reacts poorly.' },
+      { day: 6, type: 'marketUp', hint: 'the market bounces', text: 'MegaBank releases a "strong earnings" press release about itself.' },
+    ] },
+  { name: 'Squeeze Play', line: 'FAX #4499: SHORTING IS NOW A CRIME. HAVE A NICE DAY. ALSO A SQUEEZE.',
+    blurb: 'Short selling is banned. Panic on day 1, a crypto squeeze on day 3, a memecoin rug on day 5.',
+    fx: { shortBan: true, volMul: 1.2 },
+    script: [
+      { day: 1, type: 'panic', hint: 'the market panics', text: 'Mood swings to PANIC on a single, very confident fax.' },
+      { day: 3, type: 'squeeze', target: 'crypto', hint: 'a crypto asset squeezes up hard', text: '{name} SQUEEZES. Three funds liquidated. One man in sunglasses is smiling.' },
+      { day: 5, type: 'rug', target: 'meme', hint: 'a memecoin rugs', text: '💀 {name} liquidity "relocated" by persons unknown. Persons are known.' },
+    ] },
+  { name: 'Rate Hike', line: 'PRESS RELEASE: The Committee has decided to be "data dependent". The data is you.',
+    blurb: 'Interest is 2.5x all week, leverage is capped at 5x, and two rate hikes hit the market.',
+    fx: { interestMul: 2.5, levCap: 5 },
+    script: [
+      { day: 2, type: 'marketDown', hint: 'the market falls (hike #1)', text: 'RATE HIKE #1. The Bank calls it "a pause in the cut". Markets call it a mugging.' },
+      { day: 4, type: 'marketDown', hint: 'the market falls again (hike #2)', text: 'RATE HIKE #2. "Transitory", says the Bank. The Bank is the transit.' },
+      { day: 6, type: 'marketUp', hint: 'relief rally', text: 'The Bank "pauses". Markets weep with gratitude and buy everything.' },
+    ] },
+];
+
+// =====================================================================
+// Boons: pick 1 of 3 after each payment. They last for the run and stack up to `max`.
+// =====================================================================
+export const BOONS = [
+  // common
+  { id: 'windfall', rarity: 'common', max: 99, icon: '💵', name: 'Found Money', desc: 'Instantly gain cash, about a week of payments at the start of an act.' },
+  { id: 'freeday', rarity: 'common', max: 1, icon: '🆓', name: 'Comp Account', desc: 'The first trade you open each day has no fee.' },
+  { id: 'xpboost', rarity: 'common', max: 3, icon: '🎓', name: 'Hustle Culture', desc: '+30% XP per stack.' },
+  { id: 'tipster', rarity: 'common', max: 2, icon: '👂', name: 'Tip Line', desc: 'Rumors show ~3s earlier per stack. Works even without Insider Whispers.' },
+  { id: 'gig', rarity: 'common', max: 2, icon: '🛵', name: 'Gig Economy', desc: 'Earn a little extra cash every day (stacks with Side Hustle).' },
+  { id: 'factcheck', rarity: 'common', max: 2, icon: '🧐', name: 'Fact Checker', desc: '10% fewer rumors are fake, per stack.' },
+  { id: 'botfarm', rarity: 'common', max: 2, icon: '🤖', name: 'Bot Farm', desc: '+1 shill per day per stack. Works even without Shill Army.' },
+  // uncommon
+  { id: 'trailing', rarity: 'uncommon', max: 1, icon: '🛑', name: 'Trailing Stop Tattoo', desc: 'A position that is up 50%+ closes itself if it falls 25% from its peak.' },
+  { id: 'accountant', rarity: 'uncommon', max: 2, icon: '📒', name: 'Creative Accounting', desc: 'Debt interest -25% per stack.' },
+  { id: 'lowdue', rarity: 'uncommon', max: 2, icon: '🧾', name: 'Payment Plan', desc: 'Weekly payments are 15% smaller per stack.' },
+  { id: 'haircut', rarity: 'uncommon', max: 99, icon: '✂️', name: 'Debt Haircut', desc: 'Instantly wipe 10% of your debt.' },
+  { id: 'carry', rarity: 'uncommon', max: 3, icon: '💸', name: 'Carried Interest', desc: 'Realized profits pay +10% extra per stack.' },
+  { id: 'grace', rarity: 'uncommon', max: 2, icon: '⏳', name: 'Grace Period', desc: 'Every weekly deadline is 1 day later, per stack.' },
+  // rare
+  { id: 'marginmate', rarity: 'rare', max: 1, icon: '🎰', name: 'Margin Mate', desc: 'Unlock one more leverage tier.' },
+  { id: 'secondwind', rarity: 'rare', max: 99, icon: '🩹', name: 'Second Wind', desc: 'Your next liquidation returns half the margin instead. One charge per stack.' },
+  { id: 'bearpass', rarity: 'rare', max: 1, icon: '🐻', name: 'Bear Pass', desc: 'Unlock short selling without the skill.' },
+  { id: 'nepo', rarity: 'rare', max: 99, icon: '🎟️', name: 'Nepo Baby', desc: 'Gain a skill point. Dad made a call.' },
+  { id: 'thickskull', rarity: 'rare', max: 2, icon: '🪖', name: 'Thicker Skull', desc: '+1 strike allowed before game over.' },
+];
+export const RARITY_WEIGHTS = {
+  week: { common: 60, uncommon: 30, rare: 10 },
+  big: { common: 20, uncommon: 45, rare: 35 }, // after a boss week or a cleared act
+};

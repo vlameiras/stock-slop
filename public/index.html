@@ -41,9 +41,12 @@
     <button data-modal="skills">🧠 Skills <span class="badge" id="sp-badge" hidden>0</span></button>
     <button data-modal="shark" id="btn-shark">🤌 Loan Shark</button>
     <button data-modal="casino">🎰 Casino</button>
+    <button data-modal="daily" id="btn-daily">📅 Daily</button>
     <button data-modal="legacy">👑 Legacy</button>
     <button data-modal="help">❓ How to play</button>
+    <button id="btn-mute" title="Sound">🔊</button>
     <span class="spacer"></span>
+    <span id="hud-chips"></span>
     <span id="act-title" class="act-title"></span>
   </nav>
 
@@ -109,6 +112,7 @@
   <footer id="tape"><div id="tape-inner"></div></footer>
 
   <div id="modal-root" hidden><div class="modal" id="modal"></div></div>
+  <div id="comms" aria-live="polite"></div>
   <div id="toasts"></div>
 
   <script type="module" src="js/main.js"></script>
