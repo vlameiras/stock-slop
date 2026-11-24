@@ -1,6 +1,6 @@
 import { FEE_STEPS, LEVERAGE_STEPS } from './data.js';
 import { act, asset, posValue, skill } from './state.js';
-import { gainXP, profitXP } from './progression.js';
+import { gainXP, grantMilestone, profitXP } from './progression.js';
 import { boon, bossFx, feeMul, modifier } from './fx.js';
 import { bus, toast, fmtMoney } from './util.js';
 
@@ -55,6 +55,7 @@ export function openPosition(s, sym, side, margin, lev) {
   });
   s.stats.trades++;
   gainXP(s, 3);
+  if (side === 'short') grantMilestone(s, 'firstShort', 15, 'First short position');
   return null;
 }
 
@@ -80,6 +81,15 @@ export function closePosition(s, id, reason = 'manual') {
     const adj = pnl * mult;
     payout += adj;
     pnl += adj;
+  }
+  const whaleCap = 0.30 * act(s).debt;
+  const exposure = p.margin * p.lev;
+  if (pnl > 0 && reason !== 'rescued' && reason !== 'rugsurf' && exposure > whaleCap) {
+    const ratio = exposure / whaleCap;
+    const damp = (1 + Math.log(ratio)) / ratio;
+    const trimmed = pnl * (1 - damp);
+    payout -= trimmed;
+    pnl -= trimmed;
   }
   s.positions.splice(i, 1);
   s.cash += payout;
@@ -113,6 +123,7 @@ export function closePosition(s, id, reason = 'manual') {
     s.stats.wins++;
     s.stats.biggestWin = Math.max(s.stats.biggestWin, pnl);
     gainXP(s, profitXP(s, pnl));
+    grantMilestone(s, 'firstWin', 15, 'First winning trade');
     toast(`${BAIL_LABEL[reason] || ''}Closed ${p.sym}: ${fmtMoney(pnl, { sign: true })}`, 'good');
     if (pnl > p.margin) bus.emit('bigWin');
   } else {

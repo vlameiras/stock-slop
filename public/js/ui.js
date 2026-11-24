@@ -9,7 +9,7 @@ import {
   feeRate,
 } from './trading.js';
 import {
-  canHouseSpin, coinFlip, extendDeadline, houseSpinStake, idleLine, interestRate, pawn, payDebt, paydayAmount, paydayLoan, PAIR_PAY, REELS, shill, shillCap, shillsLeft, spinSlots, strikeJackpotMin,
+  canHouseSpin, coinFlip, dailyInterestSaved, extendDeadline, houseSpinStake, idleLine, interestRate, pawn, payDebt, paydayAmount, paydayLoan, PAIR_PAY, REELS, shill, shillCap, shillsLeft, spinSlots, strikeJackpotMin,
 } from './economy.js';
 import { actPassive, boon, bossDef, modifier, weekDays } from './fx.js';
 import { bossStepDays } from './boss.js';
@@ -101,6 +101,15 @@ export function initUI(h) {
   });
 
   $('#modal-root').addEventListener('click', onModalClick);
+  $('#modal-root').addEventListener('input', e => {
+    if (e.target.id !== 'pay-custom') return;
+    const hintEl = $('#shark-interest-hint');
+    if (!hintEl || !G.s) return;
+    const raw = Number(e.target.value);
+    const due = dueRemaining(G.s);
+    const amt = raw > 0 ? Math.min(raw, G.s.cash, G.s.debt) : (due > 0 ? due : Math.min(G.s.cash, G.s.debt));
+    hintEl.innerHTML = sharkInterestHint(G.s, amt);
+  });
   $('#modal-root').addEventListener('mousedown', e => {
     if (e.target.id === 'modal-root' && isClosable()) closeModal();
   });
@@ -560,6 +569,7 @@ const MODALS = {
         <input type="number" id="pay-custom" min="0" step="any" placeholder="custom $" />
         <button class="btn" data-act="pay-custom">Pay</button>
       </div>
+      <div class="muted" id="shark-interest-hint" style="margin-top:6px">${sharkInterestHint(s, due > 0 ? due : pay)}</div>
       ${skill(s, 'extension') ? `<div class="row" style="margin-top:8px"><button class="btn" data-act="extend" ${s.extensionUsed ? 'disabled' : ''}>🗓️ "I get paid Friday" (+2 days${s.extensionUsed ? ', used this week' : ''})</button></div>` : ''}
       <h3>Desperate measures</h3>
       <div class="row"><button class="btn danger" data-act="payday" ${s.daily.payday ? 'disabled' : ''}>💸 Payday loan: +${fmtMoney(pd)} cash / +${fmtMoney(pd * 1.6)} debt ${s.daily.payday ? '(once per day)' : ''}</button></div>
@@ -773,6 +783,15 @@ const MODALS = {
   },
 };
 
+
+function sharkInterestHint(s, amt) {
+  const due = dueRemaining(s);
+  const earlyHint = due > 0 && !s.earlyPayClaimed && daysUntilDeadline(s) >= 2
+    ? ' · ⚡ Pay weekly due ≥2d early for +15 XP'
+    : '';
+  if (!(amt > 0)) return earlyHint ? earlyHint.slice(3) : '';
+  return `Paying ${fmtMoney(amt)} saves ~${fmtMoney(dailyInterestSaved(s, amt))}/day in interest${earlyHint}`;
+}
 
 function statsBlock(s) {
   const st = s.stats;

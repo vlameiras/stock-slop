@@ -3,7 +3,7 @@ import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { makeRun, resetStorage } from './helpers.js';
-import { ACTS, FEE_STEPS } from '../public/js/data.js';
+import { ACTS, FEE_STEPS, MODIFIERS } from '../public/js/data.js';
 import { asset } from '../public/js/state.js';
 import {
   canShort,
@@ -31,7 +31,8 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
     }
     s.skills.fees = 0;
     s.modifier = 'bull';
-    assert.equal(feeRate(s), FEE_STEPS[0] * 3);
+    const bullMod = MODIFIERS.find(m => m.id === 'bull');
+    assert.equal(feeRate(s), FEE_STEPS[0] * bullMod.feeMul);
     s.modifier = null;
     s.boss = { act: 2 };
     assert.equal(feeRate(s), FEE_STEPS[0] * 3);
@@ -390,5 +391,50 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
     asset(sSmall, 'SLOP').price = 50;
     closePosition(sSmall, sSmall.positions[0].id, 'manual');
     assert.equal(sSmall.debt, 1);
+  });
+
+  it('applies whale profit taper only above 0.30 * act.debt exposure and fires firstShort/firstWin once', () => {
+    // Oversized whale position in Act 2 gets dampened positive PnL while preserving boon advantage
+    const sNoBoon = makeRun();
+    const sCarry = makeRun();
+    for (const r of [sNoBoon, sCarry]) {
+      r.actIdx = 1;
+      r.debt = ACTS[1].debt;
+      r.cash = ACTS[1].debt * 5;
+      r.skills.leverage = 3; // 10x
+      asset(r, 'SLOP').price = 100;
+    }
+    sCarry.boons.carry = 2; // +16%
+
+    const whaleMargin = ACTS[1].debt * 0.5; // exposure = 5.0 * debt (> 0.30 * debt whaleCap)
+    openPosition(sNoBoon, 'SLOP', 'long', whaleMargin, 10);
+    openPosition(sCarry, 'SLOP', 'long', whaleMargin, 10);
+    asset(sNoBoon, 'SLOP').price = 120;
+    asset(sCarry, 'SLOP').price = 120;
+    closePosition(sNoBoon, sNoBoon.positions[0].id, 'manual');
+    closePosition(sCarry, sCarry.positions[0].id, 'manual');
+
+    // Undampened gross pnl at 10x +20% move = ~2.0 * margin - fees
+    assert.ok(sNoBoon.stats.realized > 0, 'whale profit stays positive');
+    assert.ok(sNoBoon.stats.realized < whaleMargin * 1.5, 'whale profit should be tapered below untapered ~1.76x margin');
+    assert.ok(sCarry.stats.realized > sNoBoon.stats.realized, 'boon multiplier still outperforms no-boon on whale trades');
+
+    // firstShort and firstWin milestones fire once each
+    const ms = makeRun();
+    ms.cash = 5000;
+    ms.skills.short = 1;
+    asset(ms, 'SLOP').price = 100;
+    openPosition(ms, 'SLOP', 'short', 100, 1);
+    assert.equal(ms.milestones.firstShort, true);
+    const lvl1 = ms.level;
+    const xp1 = ms.xp;
+    openPosition(ms, 'SLOP', 'short', 100, 1);
+    // Second short only adds +3 open XP, not +15 milestone XP
+    assert.equal(ms.level, lvl1);
+    assert.equal(ms.xp - xp1, 3);
+
+    asset(ms, 'SLOP').price = 80;
+    closePosition(ms, ms.positions[0].id, 'manual');
+    assert.equal(ms.milestones.firstWin, true);
   });
 });

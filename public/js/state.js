@@ -52,6 +52,7 @@ export function newRun(meta, opts = {}) {
     debt: a.debt,
     weeklyDue: 0,
     paidThisWeek: 0,
+    earlyPayClaimed: false,
     deadlineDay: 1,
     weekInAct: 1,
     extensionUsed: false,
@@ -61,6 +62,7 @@ export function newRun(meta, opts = {}) {
     level: 1,
     skillPoints: perk('connections') + (m.startSP || 0),
     skills,
+    milestones: {},
     xpMult: (1 + 0.15 * perk('mentor')) * (m.xpMul ?? 1),
     boons: {},
     boonQueue: [],   // pending boon offers: [{ src: 'week' | 'boss' | 'act' }]
@@ -102,6 +104,8 @@ export function migrate(s) {
   s.boss ??= null;
   s.bossDone ||= {};
   s.weekInAct ||= 1;
+  s.earlyPayClaimed ??= false;
+  s.milestones ||= {};
   s.daily ||= {};
   s.daily.payday ??= 0;
   s.daily.shill ??= 0;
