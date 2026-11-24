@@ -6,6 +6,7 @@
   "description": "A degenerate trading roguelite: gamble on fictional stocks and memecoins to pay off an escalating chain of loan sharks.",
   "scripts": {
     "start": "node server.js",
+    "build": "node -e \"console.log('No build step: static files in ./public, Worker bundled by wrangler at deploy')\"",
     "sim": "node scripts/sim.js",
     "dev:worker": "wrangler dev",
     "deploy": "wrangler deploy"
