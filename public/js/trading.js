@@ -1,5 +1,5 @@
 import { FEE_STEPS, LEVERAGE_STEPS } from './data.js';
-import { asset, posValue, skill } from './state.js';
+import { act, asset, posValue, skill } from './state.js';
 import { gainXP, profitXP } from './progression.js';
 import { boon, bossFx, feeMul, modifier } from './fx.js';
 import { bus, toast, fmtMoney } from './util.js';
@@ -58,26 +58,39 @@ export function openPosition(s, sym, side, margin, lev) {
 
 const BAIL_LABEL = { seatbelt: '🪢 Seatbelt saved you. ', trail: '🛑 Trailing stop locked it in. ' };
 
-// reason: manual | liquidated | seatbelt | trail | rescued (Second Wind)
+// reason: manual | liquidated | seatbelt | trail | rescued (Second Wind) | rugsurf (Rug Surfer)
 export function closePosition(s, id, reason = 'manual') {
   const i = s.positions.findIndex(p => p.id === id);
   if (i < 0) return;
   const p = s.positions[i];
   const price = asset(s, p.sym).price;
   const value = Math.max(0, posValue(p, price));
-  const free = reason === 'liquidated' || reason === 'rescued';
+  const free = reason === 'liquidated' || reason === 'rescued' || reason === 'rugsurf';
   const fee = free ? 0 : p.qty * price * feeRate(s);
-  let payout = reason === 'liquidated' ? 0 : reason === 'rescued' ? p.margin * 0.5 : Math.max(0, value - fee);
+  let payout = reason === 'liquidated' ? 0 : (reason === 'rescued' || reason === 'rugsurf') ? p.margin * 0.5 : Math.max(0, value - fee);
   let pnl = payout - p.margin;
-  if (pnl > 0 && reason !== 'rescued') {
-    // carried interest pays extra, tax season takes some back
-    const adj = pnl * (0.1 * boon(s, 'carry') - (modifier(s).profitTax || 0));
+  if (pnl > 0 && reason !== 'rescued' && reason !== 'rugsurf') {
+    let mult = 0.08 * boon(s, 'carry') - (modifier(s).profitTax || 0);
+    if (boon(s, 'vulture') && (p.side === 'short' || s.mood?.name === 'panic')) mult += 0.2 * boon(s, 'vulture');
+    if (boon(s, 'rugsurfer') && p.side === 'short' && p.rugged) mult += 0.5;
+    if (boon(s, 'bloodmoney') && s.strikes > 0) mult += 0.15 * s.strikes * boon(s, 'bloodmoney');
+    if (s.casinoBoost > 0) { mult += s.casinoBoost; s.casinoBoost = 0; }
+    const adj = pnl * mult;
     payout += adj;
     pnl += adj;
   }
   s.positions.splice(i, 1);
   s.cash += payout;
   s.stats.realized += pnl;
+
+  // Loss Harvester boon: losing trades shave debt and grant bonus XP.
+  if (pnl < 0 && boon(s, 'taxwriteoff') > 0) {
+    const stacks = boon(s, 'taxwriteoff');
+    const loss = -pnl;
+    const cut = Math.min(Math.max(0, s.debt - 1), loss * 0.05 * stacks);
+    if (cut > 0) s.debt -= cut;
+    gainXP(s, Math.min(20, Math.max(2, Math.round((loss / act(s).debt) * 90 * stacks))));
+  }
 
   if (reason === 'liquidated') {
     s.stats.liquidations++;
@@ -90,6 +103,10 @@ export function closePosition(s, id, reason = 'manual') {
     s.stats.losses++;
     gainXP(s, 10);
     toast(`🩹 Second Wind! ${p.sym} would have liquidated. You kept ${fmtMoney(payout)}.`, 'warn');
+  } else if (reason === 'rugsurf') {
+    s.stats.losses++;
+    gainXP(s, 12);
+    toast(`🏄 Rug Surfer! Bailed out of ${p.sym} rug pull with ${fmtMoney(payout)}.`, 'warn');
   } else if (pnl >= 0) {
     s.stats.wins++;
     s.stats.biggestWin = Math.max(s.stats.biggestWin, pnl);
@@ -110,6 +127,7 @@ export function closeAll(s) {
 export function checkLiquidations(s) {
   const floor = bailFloor(s);
   for (const p of [...s.positions]) {
+    if (p.rugged && p.side === 'long' && boon(s, 'rugsurfer')) { closePosition(s, p.id, 'rugsurf'); continue; }
     const v = posValue(p, asset(s, p.sym).price);
     p.peak = Math.max(p.peak || 0, v);
     if (boon(s, 'trailing') && p.peak >= p.margin * TRAIL_ARM && v <= p.peak * TRAIL_GIVEBACK) closePosition(s, p.id, 'trail');

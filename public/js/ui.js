@@ -9,9 +9,9 @@ import {
   feeRate,
 } from './trading.js';
 import {
-  coinFlip, extendDeadline, idleLine, interestRate, pawn, payDebt, paydayAmount, paydayLoan, PAIR_PAY, REELS, shill, shillCap, shillsLeft, spinSlots,
+  canHouseSpin, coinFlip, extendDeadline, houseSpinStake, idleLine, interestRate, pawn, payDebt, paydayAmount, paydayLoan, PAIR_PAY, REELS, shill, shillCap, shillsLeft, spinSlots, strikeJackpotMin,
 } from './economy.js';
-import { boon, bossDef, modifier, weekDays } from './fx.js';
+import { actPassive, boon, bossDef, modifier, weekDays } from './fx.js';
 import { currentOffer, skipBoon, takeBoon } from './boons.js';
 import { dailyDate, dailyResult, dailySeed, fetchBoard, submitScore } from './daily.js';
 import { isMuted, play, setMuted } from './audio.js';
@@ -79,7 +79,24 @@ export function initUI(h) {
 
   $('#positions').addEventListener('click', e => {
     const b = e.target.closest('button[data-close]');
-    if (b) { closePosition(G.s, Number(b.dataset.close)); render(); }
+    if (b) { closePosition(G.s, Number(b.dataset.close)); render(); return; }
+    const row = e.target.closest('.pos[data-sym]');
+    if (row) { G.s.selected = row.dataset.sym; render(); }
+  });
+
+  $('#whispers').addEventListener('click', e => {
+    const w = e.target.closest('.whisper[data-sym]');
+    if (!w) return;
+    G.s.selected = w.dataset.sym;
+    render();
+    $('#amount').focus();
+  });
+
+  $('#news').addEventListener('click', e => {
+    const n = e.target.closest('.news[data-sym]');
+    if (!n) return;
+    G.s.selected = n.dataset.sym;
+    render();
   });
 
   $('#modal-root').addEventListener('click', onModalClick);
@@ -275,6 +292,7 @@ function renderTrade() {
   const tooMuch = amt + fee > s.cash + 1e-6;
   const valid = amt > 0 && !tooMuch;
   let info = `Cash ${fmtMoney(s.cash)} · Fee ${(feeRate(s) * 100).toFixed(1)}%`;
+  if (s.casinoBoost > 0) info += ` · <span class="gold">🎲 +${Math.round(s.casinoBoost * 100)}% next win</span>`;
   if (amt > 0) {
     info = `Exposure ${fmtMoney(amt * G.lev)} · Fee ${fmtMoney(fee)}`;
     if (G.lev > 1) {
@@ -303,7 +321,7 @@ function renderPositions(s) {
     positionsKey = key;
     el.innerHTML = s.positions.length
       ? s.positions.map(p => `
-        <div class="pos" data-id="${p.id}">
+        <div class="pos clickable" data-id="${p.id}" data-sym="${p.sym}" title="Click to view $${p.sym}">
           <div class="ttl"><b>${p.sym}</b><span class="tag ${p.side}">${p.side.toUpperCase()} ${p.lev}x</span></div>
           <div class="pnl"></div>
           <div class="meta"></div>
@@ -335,7 +353,7 @@ function renderWhispers(s) {
       const secs = (((e.fireAt - s.t) * 400) / Math.max(1, G.speed) / 1000).toFixed(0);
       const insider = skill(s, 'insider');
       const tag = insider >= 3 ? ` (${Math.round(e.conf * 100)}% sure)` : insider >= 2 ? ` [${confLabel(e.conf)}]` : '';
-      return `<div class="whisper ${e.type === 'rug' ? 'rug' : ''}"><b>in ~${secs}s:</b> ${esc(e.text)}<span class="conf">${tag}</span><div class="who">${sourceLabel(s, e.src)}</div></div>`;
+      return `<div class="whisper ${e.type === 'rug' ? 'rug' : ''}${e.sym ? ' clickable' : ''}"${e.sym ? ` data-sym="${e.sym}" title="Click to trade $${e.sym}"` : ''}><b>in ~${secs}s:</b> ${esc(e.text)}<span class="conf">${tag}</span><div class="who">${sourceLabel(s, e.src)}${e.sym ? ` · <span class="sym-jump">$${e.sym} ↗</span>` : ''}</div></div>`;
     }).join('')
     : '<div class="empty">Your sources are quiet…</div>';
 }
@@ -347,7 +365,7 @@ function renderNews(s) {
   const fresh = newsKey !== '';
   newsKey = key;
   $('#news').innerHTML = s.news.slice(0, 14).map((n, i) => `
-    <div class="news ${n.tone}${fresh && i === 0 ? ' fresh' : ''}">
+    <div class="news ${n.tone}${fresh && i === 0 ? ' fresh' : ''}${n.sym ? ' clickable' : ''}"${n.sym ? ` data-sym="${n.sym}" title="Click to view $${n.sym}"` : ''}>
       <div class="when">Day ${Math.floor(n.t / 60) + 1}${n.sym ? ' · $' + n.sym : ''}${n.src ? ` · <span class="who">${sourceLabel(s, n.src)}</span>` : ''}</div>
       ${esc(n.text)}
     </div>`).join('') || '<div class="empty">Waiting for something stupid to happen…</div>';
@@ -481,9 +499,9 @@ const MODALS = {
       The intro shows what is coming. Make the payment that week to beat it.</p>
       <p>Rumors come from <b>named sources</b>. Each has a track record this run (✓ right / ✗ wrong). Some are reliable. Some are Chad.</p>
       <h3>Daily run</h3>
-      <p>Everybody gets the same seed each day (UTC): same market, modifier, boss targets and boon offers. One attempt per day. Your score is your <b>peak net worth</b>, ranked on the daily leaderboard.</p>
+      <p>Everybody gets the same seed each day (UTC): same market, modifier, boss targets and boon offers. Legacy perks are disabled so everyone starts on equal footing. One attempt per day. Your score is your <b>peak net worth</b>, ranked on the daily leaderboard.</p>
       <h3>Controls</h3>
-      <p><b>Space</b> pause · <b>1/2/4</b> speed · <b>Enter</b> in the amount box = long · <b>Esc</b> close. Opening any menu pauses the market.</p>
+      <p><b>Space</b> pause · <b>1/2/4</b> speed · <b>Enter</b> in the amount box = long · <b>Esc</b> close · click any whisper, news item, or position to jump to its chart. Opening any menu pauses the market.</p>
       <div class="row"><button class="btn primary" data-act="close">Got it</button></div>`;
   },
 
@@ -491,7 +509,7 @@ const MODALS = {
     const branches = ['Degen', 'Intel', 'Hustle'];
     return `
       <h1>Skill Tree</h1>
-      <div class="sp-count">Skill points: <b>${s.skillPoints}</b> · <span class="muted">Each level gives 1 point</span></div>
+      <div class="sp-count">Skill points: <b>${s.skillPoints}</b> · <span class="muted">Act ${s.actIdx + 1} · Higher tiers unlock as you clear acts</span></div>
       <div class="branches">
         ${branches.map(br => `
           <div class="branch"><h3>${br}</h3>
@@ -518,6 +536,7 @@ const MODALS = {
     return `
       <div class="shark-head"><div class="shark-face">${a.face}</div>
         <div><h1>${esc(a.title)}</h1><p class="lead">"${esc(idleLine(s))}"</p></div></div>
+      ${a.passive ? `<div class="passive-box"><b>Act ${s.actIdx + 1} Rule · ${esc(a.passive.name)}:</b> ${esc(a.passive.desc)}</div>` : ''}
       <div class="kv">
         <div><label>Total debt</label><b class="down">${fmtMoney(s.debt)}</b></div>
         <div><label>Interest / day</label><b>${(interestRate(s) * 100).toFixed(2)}%</b></div>
@@ -546,9 +565,14 @@ const MODALS = {
   casino(s, d) {
     const stake = d?.stake ?? Math.min(Math.round(100 * scale(s)), Math.floor(s.cash));
     const reels = d?.reels ?? ['7️⃣', '7️⃣', '7️⃣'];
+    const freeAmt = houseSpinStake(s);
+    const boostLine = boon(s, 'highroller')
+      ? `<p class="gold">🎲 Comp'd High Roller active · next winning trade boost: <b>+${Math.round((s.casinoBoost || 0) * 100)}%</b> (max +50%)</p>`
+      : '';
     return `
       <h1>🎰 The Slop Machine</h1>
       <p class="muted">The market is too slow for you? Cash: <b class="gold">${fmtMoney(s.cash)}</b>${skill(s, 'luck') ? ` · 🧦 Lucky Socks ${toRoman(skill(s, 'luck'))} active` : ''}</p>
+      ${boostLine}
       <div class="row"><label>Stake $</label><input type="number" id="stake" min="0" step="any" value="${stake}" />
         <button class="btn" data-act="stake" data-mul="0.5">½</button>
         <button class="btn" data-act="stake" data-mul="2">2×</button>
@@ -557,8 +581,11 @@ const MODALS = {
         <div>
           <div class="reels" id="reels">${reels.map(r => `<div class="reel">${r}</div>`).join('')}</div>
           <div class="result" id="slot-result">${d?.slotMsg ?? '&nbsp;'}</div>
-          <div class="row" style="justify-content:center;margin-top:10px"><button class="btn primary" data-act="spin">PULL THE LEVER</button></div>
-          <p class="paytable">7️⃣7️⃣7️⃣ ×40 · 🚀🚀🚀 ×15 · 💎💎💎 ×8 · 🍒🍒🍒 ×5 · 🍋🍋🍋 ×4 · any pair ×${PAIR_PAY(s).toFixed(2)} · 💩💩💩 ×0 (and shame)</p>
+          <div class="row" style="justify-content:center;margin-top:10px">
+            <button class="btn primary" data-act="spin">PULL THE LEVER</button>
+            ${freeAmt > 0 ? `<button class="btn" data-act="house-spin" ${canHouseSpin(s) ? '' : 'disabled'}>🎁 House Spin (${fmtMoney(freeAmt)}${canHouseSpin(s) ? '' : ', used'})</button>` : ''}
+          </div>
+          <p class="paytable">7️⃣7️⃣7️⃣ ×40 · 🚀🚀🚀 ×15 · 💎💎💎 ×8 · 🍒🍒🍒 ×5 · 🍋🍋🍋 ×4 · any pair ×${PAIR_PAY(s).toFixed(2)} · 💩💩💩 ×0 (and shame)<br />7️⃣7️⃣7️⃣ or 🚀🚀🚀 on a ≥${fmtMoney(strikeJackpotMin(s))} bet erases 1 strike.</p>
         </div>
         <div>
           <h3 style="margin-top:0">Double or nothing</h3>
@@ -617,11 +644,13 @@ const MODALS = {
 
   build(s) {
     const m = modifier(s);
+    const passive = actPassive(s);
     const boss = bossDef(s);
     const owned = BOONS.filter(b => boon(s, b.id) > 0);
     return `
       <h1>🎒 This run</h1>
       ${s.dailyRun ? `<div class="modal-tag">📅 DAILY ${esc(s.dailyRun)}</div>` : ''}
+      ${passive.name ? `<div class="passive-box"><b>${act(s).face} Act ${s.actIdx + 1} Rule · ${esc(passive.name)}</b><div class="muted">${esc(passive.desc)}</div></div>` : ''}
       ${m.id ? `<div class="modbox"><b>${m.icon} ${esc(m.name)}</b><div class="muted">${esc(m.desc)}</div></div>` : ''}
       ${boss ? `<div class="boss-banner"><b>⚠ BOSS WEEK: ${esc(boss.name)}</b><div>${esc(boss.blurb)}</div></div>` : ''}
       <h3>Boons (${owned.reduce((n, b) => n + boon(s, b.id), 0)})</h3>
@@ -645,7 +674,7 @@ const MODALS = {
     if (!rec) {
       status = busy
         ? '<p class="muted">You have a run in progress. Finish it or abandon it (👑 Legacy) before starting the Daily.</p>'
-        : `<p>One attempt per day. Same seed for everyone: same market, same modifier, same boss targets, same boon offers. Your score is your <b>peak net worth</b>.</p>
+        : `<p>One attempt per day. Same seed for everyone: same market, same modifier, same boss targets, same boon offers. <b>Legacy perks are disabled</b> so everyone starts on equal footing. Your score is your <b>peak net worth</b>.</p>
            <div class="row"><button class="btn primary" data-act="daily-start">START TODAY'S RUN</button></div>`;
     } else if (rec.status === 'active') {
       status = s.dailyRun === date && !s.over
@@ -704,7 +733,8 @@ const MODALS = {
       <p class="lead">${esc(d.prev.creditor)} has been paid in full. For about five minutes you are free.</p>
       <div class="shark-head"><div class="shark-face">${d.next.face}</div>
         <div><h3 style="margin-top:0">Act ${s.actIdx + 1}: ${esc(d.next.title)}</h3><p>${esc(d.next.intro)}</p></div></div>
-      <p>New assets have been listed. Weekly payment: <b class="gold">${fmtMoney(s.weeklyDue)}</b>. +${fmtMoney(d.next.loan)} cash.</p>
+      ${d.next.passive ? `<div class="passive-box"><b>New Act Rule · ${esc(d.next.passive.name)}:</b> ${esc(d.next.passive.desc)}</div>` : ''}
+      <p>New assets${s.actIdx <= 2 ? ', skill tiers, and boons' : ''} have unlocked. Weekly payment: <b class="gold">${fmtMoney(s.weeklyDue)}</b>. +${fmtMoney(d.next.loan)} cash.</p>
       <div class="row"><button class="btn primary" data-act="close">Here we go again</button></div>`;
   },
 
@@ -829,6 +859,7 @@ function onModalClick(e) {
       return;
     }
     case 'spin': return doSpin();
+    case 'house-spin': return doSpin({ free: true });
     case 'flip': return doFlip(b.dataset.call);
   }
   // a payment may have cleared the act and opened another modal
@@ -861,12 +892,12 @@ function currentStake() {
   return Number($('#stake').value) || 0;
 }
 
-function doSpin() {
+function doSpin({ free = false } = {}) {
   if (spinning) return;
   const s = G.s;
   const stake = currentStake();
-  const res = spinSlots(s, stake);
-  if (!res) { $('#slot-result').innerHTML = '<span class="down">Not enough cash for that stake</span>'; return; }
+  const res = spinSlots(s, stake, { free });
+  if (!res) { $('#slot-result').innerHTML = `<span class="down">${free ? 'House Spin already used today' : 'Not enough cash for that stake'}</span>`; return; }
   spinning = true;
   const reelsEl = $('#reels');
   reelsEl.classList.add('spinning');
@@ -879,11 +910,13 @@ function doSpin() {
       clearInterval(iv);
       reelsEl.classList.remove('spinning');
       spinning = false;
+      const net = res.free ? res.payout : res.payout - res.stake;
       let msg;
-      if (res.mult >= 8) msg = `<span class="gold">JACKPOT! +${fmtMoney(res.payout - stake)}</span>`;
+      if (res.strikeCleared) msg = `<span class="gold">JACKPOT! +${fmtMoney(net)} · -1 STRIKE!</span>`;
+      else if (res.mult >= 8) msg = `<span class="gold">JACKPOT! +${fmtMoney(net)}</span>`;
       else if (res.mult > 1) msg = `<span class="up">Won ${fmtMoney(res.payout)}</span>`;
       else if (res.reels.every(r => r === '💩')) msg = '<span class="down">💩💩💩 You are what you bet.</span>';
-      else msg = `<span class="down">Lost ${fmtMoney(stake)}</span>`;
+      else msg = res.free ? '<span class="muted">Free spin missed. House keeps the change.</span>' : `<span class="down">Lost ${fmtMoney(res.stake)}</span>`;
       if (res.mult >= 8) pulseBody('flash', 800);
       openModal('casino', { stake: Math.min(stake, s.cash), reels: res.reels, slotMsg: msg });
       render();

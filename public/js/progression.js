@@ -3,11 +3,11 @@ import { bus, toast } from './util.js';
 import { act } from './state.js';
 import { boon, modifier } from './fx.js';
 
-export const xpNeeded = level => Math.round(60 * Math.pow(level, 1.35));
+export const xpNeeded = level => Math.round(90 * Math.pow(level, 1.35));
 
 export function gainXP(s, amount) {
   if (amount <= 0) return;
-  s.xp += amount * s.xpMult * (1 + 0.3 * boon(s, 'xpboost'));
+  s.xp += amount * s.xpMult * (1 + 0.2 * boon(s, 'xpboost'));
   while (s.xp >= xpNeeded(s.level)) {
     s.xp -= xpNeeded(s.level);
     s.level++;
@@ -18,12 +18,16 @@ export function gainXP(s, amount) {
 }
 
 // XP for realized profit is relative to the current act so it stays meaningful as numbers grow.
-export const profitXP = (s, profit) => Math.max(0, (profit / act(s).debt) * 600);
+export const profitXP = (s, profit) => Math.max(0, (profit / act(s).debt) * 400);
 
 export function skillStatus(s, def) {
   const rank = s.skills[def.id] || 0;
   const max = def.ranks.length;
   if (rank >= max) return { rank, max, state: 'maxed' };
+  const needAct = Math.max(def.minAct || 1, def.rankAct?.[rank] || 1);
+  if (s.actIdx + 1 < needAct) {
+    return { rank, max, state: 'locked', why: `Unlocks in Act ${needAct}` };
+  }
   const missing = Object.entries(def.req || {}).filter(([id, r]) => (s.skills[id] || 0) < r);
   if (missing.length) {
     const names = missing.map(([id, r]) => `${SKILLS.find(x => x.id === id).name} ${toRoman(r)}`);

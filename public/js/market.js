@@ -1,6 +1,6 @@
 import { HEADLINES, HISTORY_LEN, SECTOR_NAMES, SOURCES } from './data.js';
 import { gauss, rand, randInt, pick, chance, fill, bus, hashStr, withRng, rngState, setRngState, weighted, prand, prandInt, pchance, clamp } from './util.js';
-import { boon, modifier, worldDrift, worldVol } from './fx.js';
+import { boon, fakeShift, modifier, moodSpeed, worldDrift, worldVol } from './fx.js';
 
 export const EVENT_LEAD = 30;                     // ticks between an event being scheduled and firing
 export const INSIDER_LEAD = [0, 8, 15, 24];       // ticks of advance notice per Insider rank
@@ -51,7 +51,8 @@ export function stepAsset(a, z = 0, mood = NEUTRAL) {
 
 function tickMood(s) {
   s.mood ||= { name: 'normal', ticks: randInt(60, 120) };
-  if (--s.mood.ticks > 0) return;
+  s.mood.ticks -= moodSpeed(s);
+  if (s.mood.ticks > 0) return;
   const next = weighted(Object.entries(MOOD_WEIGHTS));
   const changed = next !== s.mood.name;
   s.mood = { name: next, ticks: randInt(90, 200) };
@@ -116,7 +117,7 @@ function scheduleEvent(s) {
   // never stack two events on the same asset
   if (target && s.events.some(e => e.sym === target.sym)) return;
   const src = pickSource(type);
-  const fakeRate = clamp((SOURCES[src]?.fake ?? 0.3) + (modifier(s).fakeAdd || 0) - 0.1 * boon(s, 'factcheck'), 0.02, 0.95);
+  const fakeRate = clamp((SOURCES[src]?.fake ?? 0.3) + fakeShift(s), 0.02, 0.95);
   const fake = ASSET_TYPES.includes(type) && chance(fakeRate);
   // confidence is a noisy hint at whether the rumor is real; real ones skew high, fakes skew low
   const conf = fake ? rand(0.15, 0.6) : rand(0.55, 0.95);
@@ -157,6 +158,7 @@ function fireEvent(s, e) {
       a.price *= rand(0.03, 0.12);
       a.anchor = a.price * 2.5; // dead-cat bounce over the following days
       a.history[a.history.length - 1] = a.price;
+      for (const p of s.positions) if (p.sym === a.sym) p.rugged = true;
       setRegime(a, -a.vol, 4, 2);
       break;
     case 'sectorUp': s.assets.filter(x => x.sector === e.sector).forEach(x => setRegime(x, x.vol * rand(0.5, 0.9), randInt(12, 22), 1.3)); break;
@@ -199,12 +201,14 @@ export const confLabel = c => (c > 0.7 ? 'reliable' : c > 0.45 ? 'iffy' : 'dubio
 // Shill Army: pump an asset right now, with a chance it backfires.
 export function shill(s, sym) {
   const a = s.assets.find(x => x.sym === sym);
-  const backfire = pchance((s.skills.shill || 0) + boon(s, 'botfarm') >= 2 ? 0.15 : 0.25);
+  const lord = boon(s, 'shilllord') > 0;
+  const backfire = !lord && pchance((s.skills.shill || 0) + boon(s, 'botfarm') >= 2 ? 0.15 : 0.25);
   if (backfire) {
     setRegime(a, -a.vol * 1.2, 20, 1.5);
     pushNews(s, `Your 14 burner accounts shilling $${sym} got exposed. Everyone is dumping.`, 'bad', sym);
   } else {
-    setRegime(a, a.vol * prand(1.0, 1.8), prandInt(15, 25), 1.5);
+    const boost = lord ? 1.5 : 1;
+    setRegime(a, a.vol * prand(1.0, 1.8) * boost, prandInt(15, 25), 1.5);
     pushNews(s, `"$${sym} is the next 100x" trends after a suspicious number of identical posts.`, 'good', sym);
   }
   return !backfire;

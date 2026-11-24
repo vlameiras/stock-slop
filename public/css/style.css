@@ -154,10 +154,14 @@ main {
 .news .when { color: var(--muted); font-size: 11px; }
 .news.fresh { animation: slidein 0.4s ease-out; }
 #whispers-panel { border-color: var(--violet); }
-.whisper { font-size: 12px; color: #d9c4ff; }
+.whisper { font-size: 12px; color: #d9c4ff; padding: 4px 6px; border-radius: 6px; }
 .whisper b { color: var(--violet); }
 .whisper.rug { color: var(--down); font-weight: 800; }
 .whisper .conf { color: var(--muted); font-style: italic; }
+.clickable { cursor: pointer; transition: background 0.12s, border-color 0.12s; }
+.whisper.clickable:hover, .news.clickable:hover { background: rgba(180, 107, 255, 0.14); }
+.pos.clickable:hover { background: #1d1d2d; }
+.sym-jump { color: var(--gold); font-weight: 700; }
 
 /* ---------- ticker tape ---------- */
 #tape { border-top: 1px solid var(--line); overflow: hidden; white-space: nowrap; background: #050508; height: 26px; }
@@ -277,6 +281,7 @@ main {
 .boss-banner ul { margin: 6px 0 0; padding-left: 18px; color: #c9c6dd; }
 .modal-tag { display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: 0.12em; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--gold); color: var(--gold); margin-bottom: 8px; }
 .modbox { background: var(--panel-2); border: 1px solid var(--violet); border-radius: 10px; padding: 10px 14px; margin: 12px 0; }
+.passive-box { background: rgba(255, 176, 32, 0.08); border: 1px solid var(--amber); border-radius: 10px; padding: 10px 14px; margin: 12px 0; font-size: 12px; }
 
 /* ---------- daily leaderboard ---------- */
 .board { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }

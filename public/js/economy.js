@@ -3,14 +3,14 @@ import { ACTS, PAWNABLES, VOICES } from './data.js';
 import { act, addAssetsForAct, day, dueRemaining, netWorth, scale, skill } from './state.js';
 import { gainXP } from './progression.js';
 import { shill as doShill, pushNews } from './market.js';
-import { boon, dueMul, interestMul, weekDays } from './fx.js';
+import { boon, dueMul, idleCashFee, interestMul, weekDays } from './fx.js';
 import { endBoss, maybeStartBoss } from './boss.js';
 import { queueBoon } from './boons.js';
 import { bus, toast, fmtMoney, pchance, ppick } from './util.js';
 
-const SIDE_HUSTLE = [0, 60, 180, 450]; // per day at act-1 scale
+const SIDE_HUSTLE = [0, 20, 50, 100]; // per day at act-1 scale
 
-export const interestRate = s => act(s).rate * (1 - 0.2 * skill(s, 'charm')) * interestMul(s);
+export const interestRate = s => act(s).rate * (1 - 0.12 * skill(s, 'charm')) * interestMul(s);
 
 // A creditor speaks. The UI shows it as a message bubble.
 export function say(s, key, vars = {}) {
@@ -26,9 +26,16 @@ export const idleLine = s => ppick(VOICES[s.actIdx].idle);
 export function onNewDay(s) {
   for (const a of s.assets) a.dayOpen = a.price;
   s.debt *= 1 + interestRate(s);
-  s.daily = { payday: 0, shill: 0 };
+  s.daily = { payday: 0, shill: 0, houseSpin: 0 };
 
-  const hustle = (SIDE_HUSTLE[skill(s, 'sidehustle')] + 10 * boon(s, 'gig')) * scale(s);
+  const cashFee = idleCashFee(s);
+  if (cashFee > 0 && s.cash > 1 && !s.won) {
+    const skim = s.cash * cashFee;
+    s.cash -= skim;
+    toast(`🏦 ${act(s).creditor} skimmed ${fmtMoney(skim)} in "account maintenance fees".`, 'warn');
+  }
+
+  const hustle = (SIDE_HUSTLE[skill(s, 'sidehustle')] + 15 * boon(s, 'gig')) * scale(s);
   if (hustle) {
     s.cash += hustle;
     toast(`🛵 Side hustle paid ${fmtMoney(hustle)}`, 'good');
@@ -56,13 +63,13 @@ function resolveDeadline(s) {
   const bossWeek = !!s.boss;
   let paid = true;
   if (owed <= 0) {
-    gainXP(s, 50);
-    toast(`${act(s).face} ${act(s).creditor} nods approvingly. +50 XP`, 'good');
+    gainXP(s, 35);
+    toast(`${act(s).face} ${act(s).creditor} nods approvingly. +35 XP`, 'good');
     say(s, 'paid');
   } else if (s.cash >= owed) {
     s.cash -= owed;
     s.debt -= owed;
-    gainXP(s, 30);
+    gainXP(s, 20);
     toast(`${act(s).face} ${act(s).creditor} collected ${fmtMoney(owed)} from your wallet.`, 'warn');
     say(s, 'collected', { due: fmtMoney(owed) });
   } else {
@@ -99,7 +106,7 @@ function clearAct(s) {
   s.debt = 0;
   updatePeak(s); // the brief moment you are debt-free counts
   s.stats.actsCleared++;
-  gainXP(s, 250 * (s.actIdx + 1));
+  gainXP(s, 180 * (s.actIdx + 1));
   if (s.actIdx >= ACTS.length - 1) {
     s.won = true;
     bus.emit('victory');
@@ -145,8 +152,8 @@ export function pawn(s, id) {
     s.cash += amt;
     toast(`${item.icon} Pawned ${item.name} for ${fmtMoney(amt)}`, 'warn');
   } else {
-    gainXP(s, 80);
-    toast(`${item.icon} You sold your dignity. Nobody paid, but you feel lighter. +80 XP`, 'warn');
+    gainXP(s, 35);
+    toast(`${item.icon} You sold your dignity. Nobody paid, but you feel lighter. +35 XP`, 'warn');
   }
 }
 
@@ -169,22 +176,54 @@ export function shill(s, sym) {
 // ---------- casino ----------
 export const REELS = ['🍒', '🍋', '💎', '🚀', '💩', '7️⃣'];
 const TRIPLE_PAY = { '7️⃣': 40, '🚀': 15, '💎': 8, '🍒': 5, '🍋': 4, '💩': 0 };
+const LUCK_XP = [1, 1.5, 2, 3];
+const HOUSE_SPIN_BASE = [0, 50, 100, 180];
 
 export const PAIR_PAY = s => 1.5 + 0.03 * skill(s, 'luck'); // luck trims the house edge; RTP stays under 100%
+export const houseSpinStake = s => HOUSE_SPIN_BASE[skill(s, 'luck')] * scale(s);
+export const canHouseSpin = s => skill(s, 'luck') > 0 && !s.daily.houseSpin;
+export const strikeJackpotMin = s => 100 * scale(s);
 
-// Returns { reels, payout } and applies it to cash.
-export function spinSlots(s, stake) {
-  if (!(stake > 0) || stake > s.cash) return null;
-  s.cash -= stake;
+function onCasinoWager(s, stake, net) {
+  if (boon(s, 'highroller') && stake > 0) {
+    s.casinoBoost = Math.min(0.5, (s.casinoBoost || 0) + 0.05 * (stake / (1000 * scale(s))));
+  }
+  if (net < 0 && boon(s, 'taxwriteoff') > 0) {
+    const stacks = boon(s, 'taxwriteoff');
+    const loss = -net;
+    const cut = Math.min(Math.max(0, s.debt - 1), loss * 0.05 * stacks);
+    if (cut > 0) s.debt -= cut;
+    gainXP(s, Math.min(18, Math.max(2, Math.round((loss / act(s).debt) * 90 * stacks))));
+  }
+}
+
+// Returns { reels, payout, mult, strikeCleared, free } and applies it to cash.
+export function spinSlots(s, stake, { free = false } = {}) {
+  if (free) {
+    if (!canHouseSpin(s)) return null;
+    s.daily.houseSpin = 1;
+    stake = houseSpinStake(s);
+  } else {
+    if (!(stake > 0) || stake > s.cash) return null;
+    s.cash -= stake;
+  }
   const reels = [ppick(REELS), ppick(REELS), ppick(REELS)];
   let mult = 0;
   if (reels[0] === reels[1] && reels[1] === reels[2]) mult = TRIPLE_PAY[reels[0]];
   else if (reels[0] === reels[1] || reels[1] === reels[2] || reels[0] === reels[2]) mult = PAIR_PAY(s);
   const payout = stake * mult;
   s.cash += payout;
-  s.stats.casinoNet += payout - stake;
-  if (payout > stake) gainXP(s, 5);
-  return { reels, payout, mult };
+  const net = free ? payout : payout - stake;
+  s.stats.casinoNet += net;
+  if (payout > (free ? 0 : stake)) gainXP(s, Math.round(5 * LUCK_XP[skill(s, 'luck')]));
+  if (!free) onCasinoWager(s, stake, net);
+  let strikeCleared = false;
+  if (!free && mult >= 15 && stake >= strikeJackpotMin(s) && s.strikes > 0) {
+    s.strikes--;
+    strikeCleared = true;
+    toast(`🎰 JACKPOT! The casino boss called ${act(s).creditor} and erased 1 strike.`, 'level');
+  }
+  return { reels, payout, mult, strikeCleared, free, stake };
 }
 
 export function coinFlip(s, stake, call) {
@@ -195,7 +234,8 @@ export function coinFlip(s, stake, call) {
   const delta = win ? stake : -stake;
   s.cash += delta;
   s.stats.casinoNet += delta;
-  if (win) gainXP(s, 3);
+  if (win) gainXP(s, Math.round(3 * LUCK_XP[skill(s, 'luck')]));
+  onCasinoWager(s, stake, delta);
   return { win, result };
 }
 

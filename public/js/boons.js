@@ -21,10 +21,18 @@ export function currentOffer(s) {
   return s.boonOffer;
 }
 
+function eligible(s, b) {
+  if (boon(s, b.id) >= b.max) return false;
+  if (b.minAct && s.actIdx + 1 < b.minAct) return false;
+  if (b.req && Object.entries(b.req).some(([id, r]) => (s.skills[id] || 0) < r)) return false;
+  if (b.exclude && Object.entries(b.exclude).some(([id, r]) => (s.skills[id] || 0) >= r)) return false;
+  return true;
+}
+
 function rollIds(s, src) {
   return withRng(hashStr(`${s.seed}:boon:${s.boonRolls}`), () => {
     const weights = RARITY_WEIGHTS[src === 'week' ? 'week' : 'big'];
-    let pool = BOONS.filter(b => boon(s, b.id) < b.max);
+    let pool = BOONS.filter(b => eligible(s, b));
     const ids = [];
     for (let i = 0; i < 3 && pool.length; i++) {
       // a big moment guarantees at least one rare when any is left
@@ -40,19 +48,19 @@ function rollIds(s, src) {
 
 const INSTANT = {
   windfall(s) {
-    const amt = 1000 * scale(s);
+    const amt = 400 * scale(s);
     s.cash += amt;
     return `+${fmtMoney(amt)} cash`;
   },
   haircut(s) {
-    const cut = s.debt * 0.10;
+    const cut = s.debt * 0.06;
     s.debt -= cut;
     return `-${fmtMoney(cut)} debt`;
   },
   nepo(s) { s.skillPoints++; return '+1 skill point'; },
   thickskull(s) { s.maxStrikes++; return '+1 strike allowed'; },
   grace(s) { s.deadlineDay += 1; return 'deadline +1 day'; },
-  lowdue(s) { s.weeklyDue = Math.round(s.weeklyDue * 0.85); return 'this week\'s payment -15%'; },
+  lowdue(s) { s.weeklyDue = Math.round(s.weeklyDue * 0.9); return 'this week\'s payment -10%'; },
 };
 
 export function takeBoon(s, id) {

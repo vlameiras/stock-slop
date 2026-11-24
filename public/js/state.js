@@ -29,7 +29,8 @@ export const modifierForSeed = seed => withRng(hashStr(`${seed}:modifier`), () =
 // opts: { seed, dailyDate }. The seed decides the market, the run modifier, boss targets and boon offers,
 // so two runs with the same seed see the same world (that's the Daily run).
 export function newRun(meta, opts = {}) {
-  const perk = id => meta.perks[id] || 0;
+  // Daily runs disable Legacy perks so everyone competes on the exact same footing.
+  const perk = opts.dailyDate ? () => 0 : id => meta.perks[id] || 0;
   const a = ACTS[0];
   const seed = (opts.seed ?? randomSeed()) >>> 0;
   const noMod = !opts.dailyDate && meta.modifiersOff; // modifiers are optional, except in the shared Daily run
@@ -37,7 +38,7 @@ export function newRun(meta, opts = {}) {
   const m = MODIFIERS.find(x => x.id === modId) || {};
   const skills = { leverage: perk('headstart') };
   for (const [id, r] of Object.entries(m.startSkills || {})) skills[id] = Math.max(skills[id] || 0, r);
-  const cash = Math.round((a.loan + 400 * perk('trustfund')) * (m.cashMul ?? 1));
+  const cash = Math.round((a.loan + 250 * perk('trustfund')) * (m.cashMul ?? 1));
   const s = {
     v: 2,
     seed,
@@ -60,7 +61,7 @@ export function newRun(meta, opts = {}) {
     level: 1,
     skillPoints: perk('connections') + (m.startSP || 0),
     skills,
-    xpMult: (1 + 0.2 * perk('mentor')) * (m.xpMul ?? 1),
+    xpMult: (1 + 0.15 * perk('mentor')) * (m.xpMul ?? 1),
     boons: {},
     boonQueue: [],   // pending boon offers: [{ src: 'week' | 'boss' | 'act' }]
     boonOffer: null, // the offer currently on the table: { src, ids }
@@ -74,7 +75,8 @@ export function newRun(meta, opts = {}) {
     events: [],
     news: [],
     pawned: {},
-    daily: { payday: 0, shill: 0 },
+    daily: { payday: 0, shill: 0, houseSpin: 0 },
+    casinoBoost: 0,
     stats: { trades: 0, wins: 0, losses: 0, liquidations: 0, realized: 0, peakNetWorth: cash - a.debt, actsCleared: 0, casinoNet: 0, biggestWin: 0, bossesBeaten: 0 },
     selected: 'SLOP',
     over: false,
@@ -100,6 +102,7 @@ function migrate(s) {
   s.boss ??= null;
   s.bossDone ||= {};
   s.weekInAct ||= 1;
+  s.casinoBoost ||= 0;
   s.stats.bossesBeaten ||= 0;
   return s;
 }
