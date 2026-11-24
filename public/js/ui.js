@@ -452,6 +452,7 @@ const MODALS = {
       <p>Pay off the whole debt to reach the next act. Trade, level up, buy skills, and maybe sell an organ.</p>
       <div class="row"><button class="btn primary" data-act="close">LET'S GAMBLE 🎲</button>
       <button class="btn" data-act="open" data-modal="help">How to play</button>
+      ${!s.dailyRun && s.t === 0 ? `<button class="btn" data-act="toggle-mods" data-on="${G.meta.modifiersOff ? 1 : 0}">${G.meta.modifiersOff ? '🎲 Roll a modifier' : 'Play without a modifier'}</button>` : ''}
       ${!s.dailyRun && s.t === 0 && !G.meta.dailies[dailyDate()] ? '<button class="btn" data-act="open" data-modal="daily">📅 Play today\'s Daily instead</button>' : ''}</div>`;
   },
 
@@ -474,7 +475,7 @@ const MODALS = {
       <p>You earn <b>XP</b> from trades, profits, payments, and from getting liquidated (it teaches you a lot). Each level gives a <b>skill point</b>.
       When a run ends you earn <b>Legacy</b>, which buys permanent perks for future runs.</p>
       <h3>Boons, modifiers and boss weeks</h3>
-      <p>Every run rolls one <b>modifier</b> (a twist like "Eternal Bull" or "Fake News Era"). Each time you make a payment you pick <b>1 of 3 boons</b>
+      <p>Runs can roll one <b>modifier</b> (a twist like "Eternal Bull" or "Fake News Era"). It is optional: switch it off on the intro screen and the game remembers (the Daily always uses its modifier). Each time you make a payment you pick <b>1 of 3 boons</b>
       that last for the run. Clearing an act or beating a boss week offers better ones.</p>
       <p>Once per act, near the end, the creditor starts a <b>boss week</b>: a scripted event with its own rules (higher interest, fee hikes, a shorting ban...).
       The intro shows what is coming. Make the payment that week to beat it.</p>
@@ -761,7 +762,8 @@ function hoursToReset() {
 function runBanner(s) {
   const m = modifier(s);
   return `${s.dailyRun ? `<div class="modal-tag">📅 DAILY RUN ${esc(s.dailyRun)}</div>` : ''}
-    ${m.id ? `<div class="modbox"><b>This run: ${m.icon} ${esc(m.name)}</b><div class="muted">${esc(m.desc)}</div></div>` : ''}`;
+    ${m.id ? `<div class="modbox"><b>This run: ${m.icon} ${esc(m.name)}</b><div class="muted">${esc(m.desc)}</div></div>` : ''}
+    ${!s.dailyRun && !m.id && s.t === 0 ? '<p class="muted">Plain run: no modifier.</p>' : ''}`;
 }
 
 function boardHtml(d) {
@@ -812,6 +814,7 @@ function onModalClick(e) {
     case 'boon': if (takeBoon(s, b.dataset.id)) closeModal(); return;
     case 'boon-skip': skipBoon(s); closeModal(); return;
     case 'daily-start': hooks.startDaily(); return;
+    case 'toggle-mods': hooks.setModifiers(b.dataset.on === '1'); return;
     case 'daily-submit': return submitDaily(b);
     case 'retire': hooks.endRun('You retired as a legend of degenerate finance.'); return;
     case 'abandon':

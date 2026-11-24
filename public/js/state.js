@@ -10,6 +10,7 @@ const META_KEY = 'stockslop.meta.v1';
 export function defaultMeta() {
   return {
     legacy: 0, perks: {}, runs: 0, seenIntro: false, best: { netWorth: 0, act: 1, level: 1 },
+    modifiersOff: false, // play without run modifiers (the Daily always uses its modifier)
     name: '', clientId: '', dailies: {}, // dailies: date → { status: 'active' | 'done', score, act, days, level, submitted }
   };
 }
@@ -31,8 +32,9 @@ export function newRun(meta, opts = {}) {
   const perk = id => meta.perks[id] || 0;
   const a = ACTS[0];
   const seed = (opts.seed ?? randomSeed()) >>> 0;
-  const modId = modifierForSeed(seed);
-  const m = MODIFIERS.find(x => x.id === modId);
+  const noMod = !opts.dailyDate && meta.modifiersOff; // modifiers are optional, except in the shared Daily run
+  const modId = noMod ? null : modifierForSeed(seed);
+  const m = MODIFIERS.find(x => x.id === modId) || {};
   const skills = { leverage: perk('headstart') };
   for (const [id, r] of Object.entries(m.startSkills || {})) skills[id] = Math.max(skills[id] || 0, r);
   const cash = Math.round((a.loan + 400 * perk('trustfund')) * (m.cashMul ?? 1));

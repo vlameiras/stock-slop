@@ -62,6 +62,18 @@ function startDaily() {
   openModal('intro');
 }
 
+// Modifiers are optional. Flip the preference and redo the (not yet started) run.
+function setModifiers(on) {
+  if (G.s.t > 0 && !G.s.over) return;
+  G.meta.modifiersOff = !on;
+  saveMeta(G.meta);
+  G.s = newRun(G.meta);
+  resetUI();
+  closeModal();
+  saveRun(G.s);
+  openModal('intro');
+}
+
 function endRun(reason) {
   gameOver(G.s, reason); // emits gameOver → awardLegacy + modal
 }
@@ -102,6 +114,7 @@ initAudio();
 initUI({
   newRun: startNewRun,
   startDaily,
+  setModifiers,
   endRun,
   saveMeta: () => saveMeta(G.meta),
 });
