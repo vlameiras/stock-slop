@@ -1,6 +1,6 @@
 import { FEE_STEPS, LEVERAGE_STEPS } from './data.js';
 import { act, asset, posValue, skill } from './state.js';
-import { gainXP, profitXP } from './progression.js';
+import { gainXP, grantMilestone, profitXP } from './progression.js';
 import { boon, bossFx, feeMul, levXpMul, longProfitTax, modifier, shortFeeMul } from './fx.js';
 import { bus, toast, fmtMoney } from './util.js';
 
@@ -84,6 +84,7 @@ export function openPosition(s, sym, side, margin, lev, opts = {}) {
   s.positions.push(pos);
   s.stats.trades++;
   gainXP(s, 3 * (lev >= 2 ? levXpMul(s) : 1));
+  if (side === 'short') grantMilestone(s, 'firstShort', 15, 'First short position');
   return null;
 }
 
@@ -105,6 +106,15 @@ function settleSlice(s, p, sliceMargin, sliceQty, price, reason) {
     const adj = pnl * mult;
     payout += adj;
     pnl += adj;
+  }
+  const whaleCap = 0.30 * act(s).debt;
+  const exposure = sliceMargin * p.lev;
+  if (pnl > 0 && reason !== 'rescued' && reason !== 'rugsurf' && exposure > whaleCap) {
+    const ratio = exposure / whaleCap;
+    const damp = (1 + Math.log(ratio)) / ratio;
+    const trimmed = pnl * (1 - damp);
+    payout -= trimmed;
+    pnl -= trimmed;
   }
   s.cash += payout;
   s.stats.realized += pnl;
@@ -150,6 +160,7 @@ export function closePosition(s, id, reason = 'manual') {
     s.stats.wins++;
     s.stats.biggestWin = Math.max(s.stats.biggestWin, pnl);
     gainXP(s, profitXP(s, pnl) * xpMul);
+    grantMilestone(s, 'firstWin', 15, 'First winning trade');
     const msg = reason === 'tp'
       ? `🎯 Take-profit hit on $${p.sym}: ${fmtMoney(pnl, { sign: true })}`
       : reason === 'sl'

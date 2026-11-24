@@ -1,7 +1,7 @@
 // Debt, deadlines, acts, desperate measures, casino.
 import { ACTS, PAWNABLES, VOICES } from './data.js';
-import { act, addAssetsForAct, day, dueRemaining, netWorth, scale, skill } from './state.js';
-import { gainXP } from './progression.js';
+import { act, addAssetsForAct, day, daysUntilDeadline, dueRemaining, netWorth, scale, skill } from './state.js';
+import { gainXP, grantMilestone } from './progression.js';
 import { shill as doShill, pushNews } from './market.js';
 import { boon, dueMul, highRollerWinMul, houseSpinMul, idleCashFee, interestMul, shillXpBonus, weekDays } from './fx.js';
 import { endBoss, maybeStartBoss } from './boss.js';
@@ -11,6 +11,7 @@ import { bus, toast, fmtMoney, pchance, ppick } from './util.js';
 const SIDE_HUSTLE = [0, 20, 50, 100]; // per day at act-1 scale
 
 export const interestRate = s => act(s).rate * (1 - 0.12 * skill(s, 'charm')) * interestMul(s);
+export const dailyInterestSaved = (s, amount) => Math.max(0, Math.min(amount || 0, s.debt)) * interestRate(s);
 
 // A creditor speaks. The UI shows it as a message bubble.
 export function say(s, key, vars = {}) {
@@ -53,6 +54,7 @@ function startWeek(s) {
   s.weekInAct++;
   s.deadlineDay = day(s) + weekDays(s);
   s.paidThisWeek = 0;
+  s.earlyPayClaimed = false;
   s.weeklyDue = Math.round(s.debt * act(s).due * dueMul(s));
   s.extensionUsed = false;
   maybeStartBoss(s);
@@ -70,6 +72,7 @@ function resolveDeadline(s) {
     s.cash -= owed;
     s.debt -= owed;
     gainXP(s, 20);
+    grantMilestone(s, 'firstPayment', 20, 'First weekly payment');
     toast(`${act(s).face} ${act(s).creditor} collected ${fmtMoney(owed)} from your wallet.`, 'warn');
     say(s, 'collected', { due: fmtMoney(owed) });
   } else {
@@ -97,9 +100,18 @@ function resolveDeadline(s) {
 export function payDebt(s, amount) {
   amount = Math.min(amount, s.cash, s.debt);
   if (!(amount > 0)) return;
+  const wasDue = dueRemaining(s) > 0;
   s.cash -= amount;
   s.debt -= amount;
   s.paidThisWeek += amount;
+  if (wasDue && dueRemaining(s) <= 0) {
+    grantMilestone(s, 'firstPayment', 20, 'First weekly payment');
+    if (!s.earlyPayClaimed && daysUntilDeadline(s) >= 2) {
+      s.earlyPayClaimed = true;
+      gainXP(s, 15);
+      toast('⚡ Early payment bonus! +15 XP', 'good');
+    }
+  }
   if (s.debt <= 0.01) clearAct(s);
 }
 

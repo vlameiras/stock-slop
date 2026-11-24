@@ -17,33 +17,33 @@ export const ASSETS = [
   { sym: 'CHAD', sector: 'crypto',    name: 'GigaChad Token',          kind: 'crypto', price: 69.0,     vol: 0.022, drift: 0.0002,  act: 3 },
   { sym: 'COPE', sector: 'meme',    name: 'CopeFi',                  kind: 'meme',   price: 0.42,     vol: 0.050, drift: 0,       act: 3 },
   { sym: 'AIAI', sector: 'tech',    name: 'AI-AI Agentic Synergy',   kind: 'stock',  price: 2500.0,   vol: 0.020, drift: 0.0004,  act: 4 },
-  { sym: 'YOLO', sector: 'crypto',    name: 'YOLO Perpetual Index',    kind: 'crypto', price: 7.77,     vol: 0.035, drift: 0,       act: 4 },
-  { sym: 'VOID', sector: 'meme',    name: 'The Void (Literally)',    kind: 'meme',   price: 0.0000666,vol: 0.070, drift: 0,       act: 5 },
+  { sym: 'YOLO', sector: 'crypto',    name: 'YOLO Perpetual Index',    kind: 'crypto', price: 7.77,     vol: 0.028, drift: 0,       act: 4 },
+  { sym: 'VOID', sector: 'meme',    name: 'The Void (Literally)',    kind: 'meme',   price: 0.0000666,vol: 0.048, drift: 0,       act: 5 },
 ];
 
 // Each act is a new creditor. `loan` is cash they hand you on arrival (act 1 = starting cash).
 // `passive` is an act-wide rule that stays active for the entire act (not just the boss week).
 export const ACTS = [
-  { creditor: 'Uncle Sal', title: "Uncle Sal's Pawn & Loan", face: '🤌', debt: 10_000, loan: 1_000, rate: 0.010, due: 0.08,
+  { creditor: 'Uncle Sal', title: "Uncle Sal's Pawn & Loan", face: '🤌', debt: 10_000, loan: 1_250, rate: 0.0086, due: 0.086,
     passive: { name: 'Neighborhood Vig', desc: 'Standard terms. No tricks—just do not miss Sunday.' },
     threat: 'Sal breaks one of your fingers. "Nothing personal."',
-    intro: 'You owe Uncle Sal $10,000 from a "sure thing" at the dog track. He gave you $1,000 more to "win it back". Pay him every week. He is counting your fingers.' },
-  { creditor: 'The Twins', title: 'Twin Dragons Microfinance', face: '🐉', debt: 80_000, loan: 12_000, rate: 0.012, due: 0.10,
+    intro: 'You owe Uncle Sal $10,000 from a "sure thing" at the dog track. He gave you $1,250 more to "win it back". Pay him every week. He is counting your fingers.' },
+  { creditor: 'The Twins', title: 'Twin Dragons Microfinance', face: '🐉', debt: 120_000, loan: 4_000, rate: 0.016, due: 0.160,
     passive: { name: 'Twin Volatility', desc: 'Markets are 15% more volatile all act. Both Twins like action.', volMul: 1.15 },
     threat: 'The Twins repossess your left shoe. And the foot in it, almost.',
-    intro: 'Sal is paid! On the way out, two identical men hand you a contract you do not remember signing. You now owe the Twins $80,000. They lent you $12,000 for "operating costs".' },
-  { creditor: 'MegaBank', title: 'MegaBank Predatory Lending Div.', face: '🏦', debt: 750_000, loan: 90_000, rate: 0.010, due: 0.08,
+    intro: 'Sal is paid! On the way out, two identical men hand you a contract you do not remember signing. You now owe the Twins $120,000. They lent you $4,000 for "operating costs".' },
+  { creditor: 'MegaBank', title: 'MegaBank Predatory Lending Div.', face: '🏦', debt: 750_000, loan: 95_000, rate: 0.0085, due: 0.085,
     passive: { name: 'Idle Cash Fee', desc: 'MegaBank skims a 1% daily "account maintenance fee" from uninvested cash.', cashFee: 0.01 },
     threat: 'MegaBank adds a "vibes fee" and repossesses your credit score.',
-    intro: 'You are now "high net worth" (on paper). MegaBank offers you a $750,000 credit line, of which you receive $90,000. The rest is fees.' },
-  { creditor: 'The Syndicate', title: 'The Syndicate of Unregistered Securities', face: '🕴️', debt: 8_000_000, loan: 1_000_000, rate: 0.015, due: 0.10,
+    intro: 'You are now "high net worth" (on paper). MegaBank offers you a $750,000 credit line, of which you receive $95,000. The rest is fees.' },
+  { creditor: 'The Syndicate', title: 'The Syndicate of Unregistered Securities', face: '🕴️', debt: 7_000_000, loan: 950_000, rate: 0.0085, due: 0.085,
     passive: { name: 'Disinformation Desk', desc: 'Rumors are 15% more likely to be fake all act. Watch your sources.', fakeAdd: 0.15 },
     threat: 'A man in sunglasses stands very close to you for an uncomfortable amount of time.',
-    intro: 'MegaBank sold your debt to a group of men who only communicate via encrypted fax. You owe them $8,000,000.' },
-  { creditor: 'The Central Bank', title: 'The Central Bank (Personally)', face: '🏛️', debt: 120_000_000, loan: 15_000_000, rate: 0.008, due: 0.08,
+    intro: 'MegaBank sold your debt to a group of men who only communicate via encrypted fax. You owe them $7,000,000. They wired $950,000 as a "courtesy".' },
+  { creditor: 'The Central Bank', title: 'The Central Bank (Personally)', face: '🏛️', debt: 100_000_000, loan: 15_000_000, rate: 0.009, due: 0.090,
     passive: { name: 'Monetary Whiplash', desc: 'Volatility is +20% and market moods shift twice as fast all act.', volMul: 1.2, moodSpeed: 2 },
     threat: 'The Central Bank prints a little more money just to spite you.',
-    intro: 'You are now systemically important. The Central Bank itself lends to you. You owe $120,000,000. Clear this and you win capitalism.' },
+    intro: 'You are now systemically important. The Central Bank itself lends to you. You owe $100,000,000. Clear this and you win capitalism.' },
 ];
 
 export const SECTOR_NAMES = { industrial: 'Industrial', tech: 'Tech', finance: 'Finance', crypto: 'Crypto', meme: 'Meme' };
@@ -59,10 +59,10 @@ export const SKILLS = [
     ranks: ['Trade at 2x', 'Trade at 5x', 'Trade at 10x', 'Trade at 25x. Your accountant has fled.'], cost: [1, 2, 2, 3] },
   { id: 'fees', branch: 'Degen', icon: '🤝', name: 'Broker Buddy', rankAct: [1, 2, 3],
     ranks: ['Trade fee 1% → 0.7%', 'Trade fee 0.45%', 'Trade fee 0.25%. Best rate in the alley.'], cost: [1, 1, 2] },
-  { id: 'short', branch: 'Degen', icon: '🐻', name: 'Short Selling', minAct: 2, req: { leverage: 1 },
-    ranks: ['Bet against things. Profit from the suffering of others.'], cost: [2] },
-  { id: 'seatbelt', branch: 'Degen', icon: '🪢', name: 'Seatbelt', minAct: 2, req: { leverage: 2 },
-    ranks: ['Positions bail out at -60% instead of getting liquidated to zero.'], cost: [2] },
+  { id: 'short', branch: 'Degen', icon: '🐻', name: 'Short Selling', minAct: 1, req: { leverage: 1 },
+    ranks: ['Bet against things. Profit from the suffering of others.'], cost: [1] },
+  { id: 'seatbelt', branch: 'Degen', icon: '🪢', name: 'Seatbelt', minAct: 1, req: { leverage: 1 },
+    ranks: ['Positions bail out at -60% instead of getting liquidated to zero.'], cost: [1] },
   // ---- INTEL ----
   { id: 'chartist', branch: 'Intel', icon: '🔮', name: 'Chart Astrology',
     ranks: ['Moving average on the chart + momentum arrows on the market list.'], cost: [1] },
@@ -79,8 +79,8 @@ export const SKILLS = [
     ranks: ['Better casino odds, 1 free House Spin/day, +50% casino XP.', 'Better casino odds, bigger House Spin/day, 2x casino XP.', 'Best legal odds, big daily House Spin, 3x casino XP. The house still wins.'], cost: [1, 1, 1] },
   { id: 'extension', branch: 'Hustle', icon: '🗓️', name: '"I Get Paid Friday"', minAct: 2, req: { charm: 1 },
     ranks: ['Once per week, push the deadline back 2 days.'], cost: [2] },
-  { id: 'shill', branch: 'Hustle', icon: '📣', name: 'Shill Army', req: { sidehustle: 1 }, rankAct: [2, 3],
-    ranks: ['Once per day, pump any asset (25% chance it backfires).', 'Twice per day, 15% backfire.'], cost: [2, 2] },
+  { id: 'shill', branch: 'Hustle', icon: '📣', name: 'Shill Army', req: { sidehustle: 1 }, rankAct: [1, 2],
+    ranks: ['Once per day, pump any asset (25% chance it backfires).', 'Twice per day, 15% backfire.'], cost: [1, 2] },
 ];
 
 // Permanent perks bought with Legacy between runs.
@@ -279,14 +279,14 @@ export const SOURCES = {
 // startSkills, startSP, strikeAdj, legacyMul, profitTax.
 // =====================================================================
 export const MODIFIERS = [
-  { id: 'bull', icon: '🐂', name: 'Eternal Bull', desc: 'Prices drift up all run. Fees are tripled.', drift: 0.0006, feeMul: 3 },
-  { id: 'bear', icon: '🐻', name: 'Bear Winter', desc: 'Prices drift down all run and you start with Short Selling, but creditors smell blood: interest +25%.', drift: -0.0006, startSkills: { short: 1 }, interestMul: 1.25 },
-  { id: 'madness', icon: '🔥', name: 'Margin Madness', desc: 'Start with 2x leverage unlocked, but with 55% of the cash and 35% higher fees.', startSkills: { leverage: 1 }, cashMul: 0.55, feeMul: 1.35 },
-  { id: 'meme', icon: '🐕', name: 'Memecoin Summer', desc: 'Rug pulls and moonshots are 3x more common.', typeW: { rug: 3, moon: 3 } },
-  { id: 'fakenews', icon: '🤥', name: 'Fake News Era', desc: '20% more rumors are fake. You start with Chart Astrology.', fakeAdd: 0.2, startSkills: { chartist: 1 } },
-  { id: 'sprint', icon: '⏱️', name: 'Sprint Weeks', desc: 'Weeks are 5 days long. Weekly payments and interest are 30% lower.', weekDays: 5, dueMul: 0.7, interestMul: 0.7 },
-  { id: 'spoon', icon: '🥄', name: 'Silver Spoon', desc: 'Start with 1.5x the cash. Creditors know: weekly payments are 15% higher, and you earn 25% less XP.', cashMul: 1.5, xpMul: 0.75, dueMul: 1.15 },
-  { id: 'tax', icon: '🧾', name: 'Tax Season', desc: 'Volatility is 25% lower. Profits are taxed 10%.', volMul: 0.75, profitTax: 0.1 },
+  { id: 'bull', icon: '🐂', name: 'Eternal Bull', desc: 'Prices drift up all run. Fees are 35% higher.', drift: 0.0006, feeMul: 1.35 },
+  { id: 'bear', icon: '🐻', name: 'Bear Winter', desc: 'Prices drift down all run and you start with Short Selling, but creditors smell blood: interest +30%.', drift: -0.0006, startSkills: { short: 1 }, interestMul: 1.3 },
+  { id: 'madness', icon: '🔥', name: 'Margin Madness', desc: 'Start with 2x leverage unlocked, but with 65% of the cash and 30% higher fees.', startSkills: { leverage: 1 }, cashMul: 0.65, feeMul: 1.3 },
+  { id: 'meme', icon: '🐕', name: 'Memecoin Summer', desc: 'Rug pulls are 2x and moonshots are 2.5x more common.', typeW: { rug: 2, moon: 2.5 } },
+  { id: 'fakenews', icon: '🤥', name: 'Fake News Era', desc: '12% more rumors are fake. You start with Chart Astrology and +1 skill point.', fakeAdd: 0.12, startSkills: { chartist: 1 }, startSP: 1 },
+  { id: 'sprint', icon: '⏱️', name: 'Sprint Weeks', desc: 'Weeks are 5 days long. Weekly payments are 12% lower.', weekDays: 5, dueMul: 0.88 },
+  { id: 'spoon', icon: '🥄', name: 'Silver Spoon', desc: 'Start with 1.6x the cash. Creditors know: weekly payments are 5% higher, and you earn 15% less XP.', cashMul: 1.6, xpMul: 0.85, dueMul: 1.05 },
+  { id: 'tax', icon: '🧾', name: 'Tax Season', desc: 'Volatility is 10% lower, trading fees are 40% lower, and profits are taxed 8%.', volMul: 0.9, feeMul: 0.6, profitTax: 0.08 },
   { id: 'storm', icon: '🌪️', name: 'Volatility Storm', desc: 'Volatility is 35% higher. You earn 50% more XP.', volMul: 1.35, xpMul: 1.5 },
   { id: 'gambler', icon: '🎲', name: 'Legacy Gambler', desc: 'Only 2 strikes (before perks). Legacy earned is 1.5x.', strikeAdj: -1, legacyMul: 1.5 },
 ];
@@ -425,23 +425,23 @@ export const BOONS = [
   { id: 'botfarm', rarity: 'common', max: 2, req: { shill: 1 }, icon: '🤖', name: 'Bot Farm', desc: '+1 shill per day per stack.' },
   { id: 'taxwriteoff', rarity: 'common', max: 2, icon: '🧾', name: 'Loss Harvester', desc: 'Losing trades and casino losses grant bonus XP and shave 5% of the loss off your debt per stack.' },
   // uncommon
-  { id: 'trailing', rarity: 'uncommon', max: 1, minAct: 2, icon: '🛑', name: 'Trailing Stop Tattoo', desc: 'A position that is up 50%+ closes itself if it falls 25% from its peak.' },
+  { id: 'trailing', rarity: 'uncommon', max: 1, minAct: 1, icon: '🛑', name: 'Trailing Stop Tattoo', desc: 'A position that is up 50%+ closes itself if it falls 25% from its peak.' },
   { id: 'accountant', rarity: 'uncommon', max: 2, icon: '📒', name: 'Creative Accounting', desc: 'Debt interest -15% per stack.' },
   { id: 'lowdue', rarity: 'uncommon', max: 2, icon: '🧾', name: 'Payment Plan', desc: 'Weekly payments are 10% smaller per stack.' },
   { id: 'haircut', rarity: 'uncommon', max: 99, icon: '✂️', name: 'Debt Haircut', desc: 'Instantly wipe 6% of your debt.' },
-  { id: 'carry', rarity: 'uncommon', max: 3, minAct: 2, icon: '💸', name: 'Carried Interest', desc: 'Realized profits pay +8% extra per stack.' },
+  { id: 'carry', rarity: 'uncommon', max: 3, minAct: 1, icon: '💸', name: 'Carried Interest', desc: 'Realized profits pay +8% extra per stack.' },
   { id: 'grace', rarity: 'uncommon', max: 1, minAct: 2, icon: '⏳', name: 'Grace Period', desc: 'Every weekly deadline is 1 day later.' },
-  { id: 'vulture', rarity: 'uncommon', max: 2, minAct: 2, icon: '🦅', name: 'Crisis Profiteer', desc: '+20% realized profit per stack on shorts or any trade closed during Panic mood.' },
-  { id: 'highroller', rarity: 'uncommon', max: 1, minAct: 2, icon: '🎲', name: 'Comp\'d High Roller', desc: 'Casino wagers charge up to +50% bonus profit on your next winning trade.' },
-  { id: 'shilllord', rarity: 'uncommon', max: 1, minAct: 2, req: { shill: 1 }, icon: '📢', name: 'Pump & Dumpster', desc: 'Your shill campaigns never backfire and pump 50% harder.' },
+  { id: 'vulture', rarity: 'uncommon', max: 2, minAct: 1, icon: '🦅', name: 'Crisis Profiteer', desc: '+20% realized profit per stack on shorts or any trade closed during Panic mood.' },
+  { id: 'highroller', rarity: 'uncommon', max: 1, minAct: 1, icon: '🎲', name: 'Comp\'d High Roller', desc: 'Casino wagers charge up to +50% bonus profit on your next winning trade.' },
+  { id: 'shilllord', rarity: 'uncommon', max: 1, minAct: 1, req: { shill: 1 }, icon: '📢', name: 'Pump & Dumpster', desc: 'Your shill campaigns never backfire and pump 50% harder.' },
   // rare
-  { id: 'marginmate', rarity: 'rare', max: 1, minAct: 2, icon: '🎰', name: 'Margin Mate', desc: 'Unlock one more leverage tier.' },
+  { id: 'marginmate', rarity: 'rare', max: 1, minAct: 1, icon: '🎰', name: 'Margin Mate', desc: 'Unlock one more leverage tier.' },
   { id: 'secondwind', rarity: 'rare', max: 99, icon: '🩹', name: 'Second Wind', desc: 'Your next liquidation returns half the margin instead. One charge per stack.' },
-  { id: 'bearpass', rarity: 'rare', max: 1, minAct: 2, exclude: { short: 1 }, icon: '🐻', name: 'Bear Pass', desc: 'Unlock short selling without the skill.' },
+  { id: 'bearpass', rarity: 'rare', max: 1, minAct: 1, exclude: { short: 1 }, icon: '🐻', name: 'Bear Pass', desc: 'Unlock short selling without the skill.' },
   { id: 'nepo', rarity: 'rare', max: 99, icon: '🎟️', name: 'Nepo Baby', desc: 'Gain a skill point. Dad made a call.' },
   { id: 'thickskull', rarity: 'rare', max: 1, minAct: 2, icon: '🪖', name: 'Thicker Skull', desc: '+1 strike allowed before game over.' },
-  { id: 'rugsurfer', rarity: 'rare', max: 1, minAct: 2, icon: '🏄', name: 'Rug Surfer', desc: 'Survive memecoin rug pulls (longs bail out with 50% margin) and earn +50% bonus profit on shorts that catch a rug.' },
-  { id: 'bloodmoney', rarity: 'rare', max: 2, minAct: 2, icon: '🩸', name: 'Blood in the Water', desc: '+15% realized profit for every strike you currently carry, per stack.' },
+  { id: 'rugsurfer', rarity: 'rare', max: 1, minAct: 1, icon: '🏄', name: 'Rug Surfer', desc: 'Survive memecoin rug pulls (longs bail out with 50% margin) and earn +50% bonus profit on shorts that catch a rug.' },
+  { id: 'bloodmoney', rarity: 'rare', max: 2, minAct: 1, icon: '🩸', name: 'Blood in the Water', desc: '+15% realized profit for every strike you currently carry, per stack.' },
 ];
 export const RARITY_WEIGHTS = {
   week: { common: 60, uncommon: 30, rare: 10 },

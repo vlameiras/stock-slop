@@ -3,9 +3,10 @@ import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { makeRun, resetStorage } from './helpers.js';
-import { ACTS, PAWNABLES, TICKS_PER_DAY } from '../public/js/data.js';
-import { addAssetsForAct, scale } from '../public/js/state.js';
+import { ACTS, BOONS, PAWNABLES, SKILLS, TICKS_PER_DAY, WEEK_DAYS } from '../public/js/data.js';
+import { addAssetsForAct, daysUntilDeadline, scale } from '../public/js/state.js';
 import {
+  dailyInterestSaved,
   extendDeadline,
   interestRate,
   onNewDay,
@@ -15,7 +16,7 @@ import {
   paydayLoan,
 } from '../public/js/economy.js';
 import { endBoss, maybeStartBoss } from '../public/js/boss.js';
-import { legacyForRun } from '../public/js/progression.js';
+import { legacyForRun, skillStatus } from '../public/js/progression.js';
 import { bus } from '../public/js/util.js';
 
 const events = { gameOver: [], victory: [] };
@@ -106,7 +107,7 @@ describe('Economy, deadlines, strikes, acts, bosses, and legacy', () => {
   });
 
   it('resolves weekly deadlines: paid early, auto-collected, missed strike/penalty, and fatal strike', () => {
-    // 1. Paid early
+    // 1. Paid early (15 early-pay XP + 20 firstPayment milestone + 35 deadline XP = 70 = level 2, 0 xp)
     const sEarly = makeRun();
     sEarly.cash = 5000;
     payDebt(sEarly, sEarly.weeklyDue);
@@ -114,11 +115,13 @@ describe('Economy, deadlines, strikes, acts, bosses, and legacy', () => {
     sEarly.t = (deadlineBefore - 1) * TICKS_PER_DAY;
     onNewDay(sEarly);
     assert.equal(sEarly.strikes, 0);
-    assert.equal(sEarly.xp, 35);
+    assert.equal(sEarly.level, 2);
+    assert.equal(sEarly.xp, 0);
+    assert.equal(sEarly.earlyPayClaimed, false);
     assert.equal(sEarly.boonQueue.length, 1);
     assert.equal(sEarly.deadlineDay, deadlineBefore + 7);
 
-    // 2. Auto-collected
+    // 2. Auto-collected (20 deadline XP + 20 firstPayment milestone = 40 XP)
     const sAuto = makeRun();
     sAuto.cash = 2000;
     const expectedOwed = sAuto.weeklyDue;
@@ -126,7 +129,7 @@ describe('Economy, deadlines, strikes, acts, bosses, and legacy', () => {
     sAuto.t = (sAuto.deadlineDay - 1) * TICKS_PER_DAY;
     onNewDay(sAuto);
     assert.equal(sAuto.strikes, 0);
-    assert.equal(sAuto.xp, 20);
+    assert.equal(sAuto.xp, 40);
     assert.equal(sAuto.cash, 2000 - expectedOwed);
     assert.ok(Math.abs(sAuto.debt - expectedDebtAuto) < 1e-6);
     assert.equal(sAuto.boonQueue.length, 1);
@@ -322,5 +325,82 @@ describe('Economy, deadlines, strikes, acts, bosses, and legacy', () => {
 
     s.modifier = 'gambler'; // 1.5x -> 129
     assert.equal(legacyForRun(s), 129);
+  });
+
+  it('ensures weeklyDue exceeds 7-day compounded base interest in all 5 acts', () => {
+    assert.equal(ACTS.length, 5);
+    for (const a of ACTS) {
+      const weeklyDue = Math.round(a.debt * a.due);
+      const interest7d = a.debt * (Math.pow(1 + a.rate, WEEK_DAYS) - 1);
+      assert.ok(weeklyDue > interest7d, `${a.creditor}: weeklyDue (${weeklyDue}) <= 7d interest (${interest7d})`);
+    }
+  });
+
+  it('grants early-pay +15 XP once per week when >= 2 days early, resets weekly, and computes dailyInterestSaved', () => {
+    const s = makeRun();
+    s.cash = 5000;
+    assert.ok(Math.abs(dailyInterestSaved(s, 1000) - 1000 * interestRate(s)) < 1e-9);
+    assert.equal(dailyInterestSaved(s, 0), 0);
+    assert.ok(Math.abs(dailyInterestSaved(s, 999_999) - s.debt * interestRate(s)) < 1e-9);
+
+    // Partial payment does not trigger earlyPayClaimed or XP
+    const half = Math.floor(s.weeklyDue / 2);
+    payDebt(s, half);
+    assert.equal(s.earlyPayClaimed, false);
+    assert.equal(s.xp, 0);
+
+    // Completing remaining weekly due >= 2 days early grants +15 early-pay + 20 firstPayment = 35 XP
+    assert.ok(daysUntilDeadline(s) >= 2);
+    payDebt(s, s.weeklyDue - half);
+    assert.equal(s.earlyPayClaimed, true);
+    assert.equal(s.milestones.firstPayment, true);
+    assert.equal(s.xp, 35);
+
+    // Extra principal payments in the same week cannot farm XP
+    payDebt(s, 100);
+    payDebt(s, 100);
+    assert.equal(s.xp, 35);
+
+    // Advance past deadline to start Week 2 -> earlyPayClaimed resets
+    s.t = (s.deadlineDay - 1) * TICKS_PER_DAY;
+    onNewDay(s);
+    assert.equal(s.earlyPayClaimed, false);
+
+    // Paying < 2 days before deadline does NOT grant early-pay XP
+    s.t = (s.deadlineDay - 2) * TICKS_PER_DAY; // day = deadlineDay - 1 => 1 day left (< 2)
+    assert.ok(daysUntilDeadline(s) < 2);
+    const xpBeforeLate = s.xp;
+    const lvlBeforeLate = s.level;
+    payDebt(s, s.weeklyDue);
+    assert.equal(s.earlyPayClaimed, false);
+    assert.equal(s.xp, xpBeforeLate);
+    assert.equal(s.level, lvlBeforeLate);
+  });
+
+  it('unlocks key skills and >= 16 boons in Act 1', () => {
+    const s = makeRun();
+    s.skillPoints = 10;
+    s.skills.leverage = 1;
+    s.skills.sidehustle = 1;
+
+    for (const id of ['short', 'seatbelt', 'shill']) {
+      const def = SKILLS.find(x => x.id === id);
+      const st = skillStatus(s, def);
+      assert.equal(st.state, 'buyable', `${id} should be buyable in Act 1`);
+    }
+    const lev = SKILLS.find(x => x.id === 'leverage');
+    assert.equal(skillStatus(s, lev).state, 'buyable'); // rank 2 (5x) in Act 1
+    s.skills.leverage = 2;
+    assert.equal(skillStatus(s, lev).why, 'Unlocks in Act 2'); // rank 3 (10x) in Act 2
+    s.actIdx = 1;
+    assert.equal(skillStatus(s, lev).state, 'buyable');
+    s.skills.leverage = 3;
+    assert.equal(skillStatus(s, lev).why, 'Unlocks in Act 3'); // rank 4 (25x) in Act 3
+
+    const act1Boons = BOONS.filter(b => !b.minAct || b.minAct <= 1);
+    assert.ok(act1Boons.length >= 16, `Expected >= 16 Act 1 boons, got ${act1Boons.length}`);
+    for (const id of ['trailing', 'carry', 'vulture', 'highroller', 'shilllord', 'marginmate', 'bearpass', 'rugsurfer', 'bloodmoney']) {
+      assert.ok(act1Boons.some(b => b.id === id), `${id} should be Act 1 eligible`);
+    }
   });
 });

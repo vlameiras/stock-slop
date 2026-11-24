@@ -185,7 +185,7 @@ describe('Trader Archetypes (#4)', () => {
     assert.ok(Math.abs(feeRate(s, 'long') - FEE_STEPS[0]) < 1e-12);
     assert.ok(Math.abs(feeRate(s, 'short') - FEE_STEPS[0] * 0.75) < 1e-12);
     assert.ok(Math.abs(openFee(s, 1000, 1, 'short') - 7.5) < 1e-9);
-    assert.ok(Math.abs(maxMargin(s, 1, 'short') - 1000 / 1.0075) < 1e-9);
+    assert.ok(Math.abs(maxMargin(s, 1, 'short') - s.cash / 1.0075) < 1e-9);
 
     // Comp Account (freeday) makes short open fee 0 and consumes daily.freeUsed
     s.boons.freeday = 1;
