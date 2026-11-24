@@ -23,13 +23,14 @@ export const bailFloor = s => (skill(s, 'seatbelt') ? SEATBELT_FLOOR : 0);
 export const lossAllowed = s => 1 - bailFloor(s);
 
 // The opening fee, after the Comp Account boon (first trade of each day is free).
+export const effectiveOpenFeeRate = s => (boon(s, 'freeday') && !s.daily?.freeUsed ? 0 : feeRate(s));
+
 export function openFee(s, margin, lev) {
-  const fee = margin * lev * feeRate(s);
-  return fee > 0 && boon(s, 'freeday') && !s.daily.freeUsed ? 0 : fee;
+  return margin * lev * effectiveOpenFeeRate(s);
 }
 
 // Largest margin you can post given cash, leverage and the opening fee.
-export const maxMargin = (s, lev) => Math.max(0, s.cash / (1 + lev * feeRate(s)));
+export const maxMargin = (s, lev) => Math.max(0, s.cash / (1 + lev * effectiveOpenFeeRate(s)));
 
 export function liquidationPrice(s, p) {
   const move = (p.margin * lossAllowed(s)) / p.qty;
@@ -44,8 +45,9 @@ export function openPosition(s, sym, side, margin, lev) {
   if (!leverageOptions(s).includes(lev)) return 'Leverage locked';
   if (!(margin > 0)) return 'Enter an amount';
   const fee = openFee(s, margin, lev);
-  if (margin + fee > s.cash + 1e-6) return 'Not enough cash';
-  if (fee === 0 && margin * lev * feeRate(s) > 0) s.daily.freeUsed = true;
+  const eps = Math.max(1e-6, s.cash * 1e-12);
+  if (margin + fee > s.cash + eps) return 'Not enough cash';
+  if (fee === 0 && margin * lev * feeRate(s) > 0) (s.daily ||= {}).freeUsed = true;
   s.cash = Math.max(0, s.cash - margin - fee);
   s.positions.push({
     id: s.nextPosId++, sym, side, lev, margin,

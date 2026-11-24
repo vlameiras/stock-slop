@@ -75,7 +75,7 @@ export function newRun(meta, opts = {}) {
     events: [],
     news: [],
     pawned: {},
-    daily: { payday: 0, shill: 0, houseSpin: 0 },
+    daily: { payday: 0, shill: 0, houseSpin: 0, freeUsed: false, casinoXp: 0 },
     casinoBoost: 0,
     stats: { trades: 0, wins: 0, losses: 0, liquidations: 0, realized: 0, peakNetWorth: cash - a.debt, actsCleared: 0, casinoNet: 0, biggestWin: 0, bossesBeaten: 0 },
     selected: 'SLOP',
@@ -89,7 +89,7 @@ export function newRun(meta, opts = {}) {
 }
 
 // Fill in fields that older saves don't have.
-function migrate(s) {
+export function migrate(s) {
   s.seed ??= randomSeed();
   s.rng ??= hashStr(`${s.seed}:world`);
   s.modifier ??= null;
@@ -102,7 +102,14 @@ function migrate(s) {
   s.boss ??= null;
   s.bossDone ||= {};
   s.weekInAct ||= 1;
+  s.daily ||= {};
+  s.daily.payday ??= 0;
+  s.daily.shill ??= 0;
+  s.daily.houseSpin ??= 0;
+  s.daily.freeUsed ??= false;
+  s.daily.casinoXp ??= 0;
   s.casinoBoost ||= 0;
+  s.stats ||= {};
   s.stats.bossesBeaten ||= 0;
   return s;
 }

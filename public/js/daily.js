@@ -1,4 +1,5 @@
 // The Daily run: one shared seed per UTC date, one attempt per day, a leaderboard per date.
+import { TICKS_PER_DAY } from './data.js';
 import { hashStr } from './util.js';
 
 // The date string is the whole contract: same date → same seed → same market, modifier, boss targets and boon offers.
@@ -9,7 +10,7 @@ export const dailyScore = s => Math.max(0, Math.floor(s.stats.peakNetWorth));
 
 export function dailyResult(s) {
   return {
-    score: dailyScore(s), act: s.actIdx + 1, days: Math.floor(s.t / 60) + 1, level: s.level,
+    score: dailyScore(s), act: s.actIdx + 1, days: Math.floor(s.t / TICKS_PER_DAY) + 1, level: s.level,
     modifier: s.modifier || '', won: !!s.won,
   };
 }

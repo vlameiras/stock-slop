@@ -79,6 +79,7 @@ function stepWorld(s) {
   for (const a of s.assets) shocks[a.sector] ??= gauss();
   for (const a of s.assets) stepAsset(a, shocks[a.sector], mood);
   if (chance(EVENT_CHANCE)) scheduleEvent(s);
+  visibleWhispers(s);
   const due = s.events.filter(e => e.fireAt <= s.t);
   if (due.length) {
     s.events = s.events.filter(e => e.fireAt > s.t);
@@ -144,9 +145,12 @@ function fireEvent(s, e) {
   const a = e.sym && s.assets.find(x => x.sym === e.sym);
   if (e.fake) {
     // the rumor never happened; if you traded on it, that's on you
-    logSource(s, e.src, false);
     const lines = SOURCES[e.src]?.fizzle;
-    pushNews(s, fill(lines?.length && chance(0.7) ? pick(lines) : pick(HEADLINES.fizzle), a), 'info', e.sym, e.src);
+    const text = fill(lines?.length && chance(0.7) ? pick(lines) : pick(HEADLINES.fizzle), a);
+    if (e.seen) {
+      logSource(s, e.src, false);
+      pushNews(s, text, 'info', e.sym, e.src);
+    }
     return;
   }
   if (ASSET_TYPES.includes(e.type)) logSource(s, e.src, true);
@@ -186,14 +190,17 @@ export function pushNews(s, text, tone = 'info', sym = null, src = null) {
 
 // Events the player can currently see ahead of time, given their Intel skills.
 export function visibleWhispers(s) {
-  const insider = INSIDER_LEAD[s.skills.insider || 0] + 8 * boon(s, 'tipster');
-  const rugdar = s.skills.rugdar ? RUGDAR_LEAD : 0;
-  return s.events
+  const insider = INSIDER_LEAD[s.skills?.insider || 0] + 8 * boon(s, 'tipster');
+  const rugdar = s.skills?.rugdar ? RUGDAR_LEAD : 0;
+  if (!insider && !rugdar) return [];
+  const list = s.events
     .filter(e => {
       const left = e.fireAt - s.t;
-      return left <= insider || (e.type === 'rug' && left <= rugdar);
+      return (insider > 0 && left <= insider) || (rugdar > 0 && e.type === 'rug' && left <= rugdar);
     })
     .sort((x, y) => x.fireAt - y.fireAt);
+  for (const e of list) e.seen = true;
+  return list;
 }
 
 export const confLabel = c => (c > 0.7 ? 'reliable' : c > 0.45 ? 'iffy' : 'dubious');
