@@ -11,7 +11,7 @@ export const dailyScore = s => Math.max(0, Math.floor(s.stats.peakNetWorth));
 export function dailyResult(s) {
   return {
     score: dailyScore(s), act: s.actIdx + 1, days: Math.floor(s.t / TICKS_PER_DAY) + 1, level: s.level,
-    modifier: s.modifier || '', won: !!s.won,
+    modifier: s.modifier || '', archetype: s.archetype || 'degen', won: !!s.won,
   };
 }
 

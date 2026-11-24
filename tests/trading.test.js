@@ -4,42 +4,51 @@ import assert from 'node:assert/strict';
 
 import { makeRun, resetStorage } from './helpers.js';
 import { ACTS, FEE_STEPS, MODIFIERS } from '../public/js/data.js';
-import { asset } from '../public/js/state.js';
+import { asset, posValue } from '../public/js/state.js';
+import { bus } from '../public/js/util.js';
 import {
   canShort,
   checkLiquidations,
   closePosition,
   feeRate,
+  flipPosition,
   leverageOptions,
   liquidationPrice,
   maxMargin,
   openFee,
   openPosition,
+  partialClosePosition,
   shortBanned,
+  tpSlPrices,
+  trailingStopPrice,
 } from '../public/js/trading.js';
+
+let capturedToasts = [];
+bus.on('toast', t => capturedToasts.push(t));
 
 describe('Trading math, guard rails, liquidations, and trading boons', () => {
   beforeEach(() => {
     resetStorage();
+    capturedToasts = [];
   });
 
   it('computes feeRate across skill ranks, modifiers, and Boss 2 Fee Hike', () => {
-    const s = makeRun();
+    const s = makeRun(); // default archetype is degen (+15% fees)
     for (let rank = 0; rank < FEE_STEPS.length; rank++) {
       s.skills.fees = rank;
-      assert.equal(feeRate(s), FEE_STEPS[rank]);
+      assert.ok(Math.abs(feeRate(s) - FEE_STEPS[rank] * 1.15) < 1e-12);
     }
     s.skills.fees = 0;
     s.modifier = 'bull';
     const bullMod = MODIFIERS.find(m => m.id === 'bull');
-    assert.equal(feeRate(s), FEE_STEPS[0] * bullMod.feeMul);
+    assert.ok(Math.abs(feeRate(s) - FEE_STEPS[0] * bullMod.feeMul * 1.15) < 1e-12);
     s.modifier = null;
     s.boss = { act: 2 };
-    assert.equal(feeRate(s), FEE_STEPS[0] * 3);
+    assert.ok(Math.abs(feeRate(s) - FEE_STEPS[0] * 3 * 1.15) < 1e-12);
   });
 
   it('computes leverageOptions across skill ranks, marginmate, and Boss 4 levCap', () => {
-    const s = makeRun();
+    const s = makeRun({ archetype: 'bear' });
     assert.deepEqual(leverageOptions(s), [1]);
     s.skills.leverage = 2;
     assert.deepEqual(leverageOptions(s), [1, 2, 5]);
@@ -90,11 +99,11 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
 
     const err = openPosition(s, 'SLOP', 'long', 500, 5);
     assert.equal(err, null);
-    const expectedFee = 500 * 5 * FEE_STEPS[0];
+    const expectedFee = 500 * 5 * FEE_STEPS[0] * 1.15;
     assert.ok(Math.abs(s.cash - (2000 - 500 - expectedFee)) < 1e-9);
     assert.equal(s.positions.length, 1);
     assert.equal(s.stats.trades, 1);
-    assert.equal(s.xp, 3);
+    assert.ok(Math.abs(s.xp - 3 * 1.15) < 1e-9);
 
     const pLong = s.positions[0];
     assert.equal(pLong.qty, 25);
@@ -116,8 +125,8 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
     s.cash = 1000;
     s.skills.leverage = 1;
 
-    // Standard maxMargin
-    assert.ok(Math.abs(maxMargin(s, 2) - 1000 / (1 + 2 * FEE_STEPS[0])) < 1e-9);
+    // Standard maxMargin (degen feeRate = 0.0115)
+    assert.ok(Math.abs(maxMargin(s, 2) - 1000 / (1 + 2 * FEE_STEPS[0] * 1.15)) < 1e-9);
 
     // Comp Account active and unused
     s.boons.freeday = 1;
@@ -145,23 +154,23 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
     const a = asset(s, 'SLOP');
     a.price = 100;
 
-    openPosition(s, 'SLOP', 'long', 500, 2); // qty = 10, fee = 10
-    a.price = 150; // value = 500 + 10*50 = 1000, close fee = 10*150*0.01 = 15
+    openPosition(s, 'SLOP', 'long', 500, 2); // qty = 10, degen feeRate = 0.0115
+    a.price = 150; // value = 500 + 10*50 = 1000, close fee = 10*150*0.0115 = 17.25 -> payout = 982.75
     const cashBeforeClose = s.cash;
     closePosition(s, s.positions[0].id, 'manual');
     assert.equal(s.positions.length, 0);
-    assert.ok(Math.abs(s.cash - (cashBeforeClose + 985)) < 1e-9);
-    assert.ok(Math.abs(s.stats.realized - 485) < 1e-9);
+    assert.ok(Math.abs(s.cash - (cashBeforeClose + 982.75)) < 1e-9);
+    assert.ok(Math.abs(s.stats.realized - 482.75) < 1e-9);
     assert.equal(s.stats.wins, 1);
-    assert.ok(Math.abs(s.stats.biggestWin - 485) < 1e-9);
+    assert.ok(Math.abs(s.stats.biggestWin - 482.75) < 1e-9);
 
     // Manual loss
     a.price = 100;
     openPosition(s, 'SLOP', 'long', 500, 2); // qty = 10
-    a.price = 80; // value = 500 - 200 = 300, close fee = 10*80*0.01 = 8 -> payout = 292 -> pnl = -208
+    a.price = 80; // value = 500 - 200 = 300, close fee = 10*80*0.0115 = 9.2 -> payout = 290.8 -> pnl = -209.2
     closePosition(s, s.positions[0].id, 'manual');
     assert.equal(s.stats.losses, 1);
-    assert.ok(Math.abs(s.stats.realized - (485 - 208)) < 1e-9);
+    assert.ok(Math.abs(s.stats.realized - (482.75 - 209.2)) < 1e-9);
   });
 
   it('liquidates positions at zero when unshielded (long and short)', () => {
@@ -206,7 +215,7 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
     assert.equal(s.positions.length, 0);
     assert.equal(s.stats.liquidations, 0);
     assert.equal(s.stats.losses, 1);
-    const closeFee = 25 * 88 * FEE_STEPS[0];
+    const closeFee = 25 * 88 * FEE_STEPS[0] * 1.15;
     assert.ok(Math.abs(s.cash - (cashAfterOpen + (200 - closeFee))) < 1e-9);
   });
 
@@ -379,7 +388,7 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
     const expectedCut = Math.min(Math.max(0, debtBefore - 1), loss * 0.05);
     assert.ok(Math.abs((debtBefore - s.debt) - expectedCut) < 1e-6);
     const expectedHarvestXP = Math.min(20, Math.max(2, Math.round((loss / ACTS[0].debt) * 90)));
-    assert.equal(s.xp - xpBefore, expectedHarvestXP + 1);
+    assert.ok(Math.abs((s.xp - xpBefore) - (expectedHarvestXP + 1.15)) < 1e-9);
 
     // Debt clamp >= 1 when debt is small
     const sSmall = makeRun();
@@ -436,5 +445,351 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
     asset(ms, 'SLOP').price = 80;
     closePosition(ms, ms.positions[0].id, 'manual');
     assert.equal(ms.milestones.firstWin, true);
+  });
+
+  it('computes tpSlPrices ROI-% math and guards non-positive/non-finite levels including 1x short +100% TP', () => {
+    const long5 = tpSlPrices(100, 'long', 5, 0.5, 0.2);
+    assert.ok(Math.abs(long5.tpPrice - 110) < 1e-9);
+    assert.ok(Math.abs(long5.slPrice - 96) < 1e-9);
+
+    const short5 = tpSlPrices(100, 'short', 5, 0.5, 0.2);
+    assert.ok(Math.abs(short5.tpPrice - 90) < 1e-9);
+    assert.ok(Math.abs(short5.slPrice - 104) < 1e-9);
+
+    // 1x short +100% TP would require price <= $0 and must be omitted
+    const short1x100 = tpSlPrices(100, 'short', 1, 1, 0.5);
+    assert.equal(short1x100.tpPrice, undefined);
+    assert.ok(Math.abs(short1x100.slPrice - 150) < 1e-9);
+
+    // 1x long -100% SL would require price <= $0 and must be omitted
+    const long1x100Sl = tpSlPrices(100, 'long', 1, 0.5, 1);
+    assert.ok(Math.abs(long1x100Sl.tpPrice - 150) < 1e-9);
+    assert.equal(long1x100Sl.slPrice, undefined);
+
+    // Invalid / zero / negative inputs omitted
+    const invalid = tpSlPrices(100, 'long', 2, 0, -0.2);
+    assert.equal(invalid.tpPrice, undefined);
+    assert.equal(invalid.slPrice, undefined);
+    const nonFinite = tpSlPrices(100, 'long', 2, NaN, Infinity);
+    assert.equal(nonFinite.tpPrice, undefined);
+    assert.equal(nonFinite.slPrice, undefined);
+
+    // 5-arg openPosition omits tpPrice/slPrice, 6-arg sets them
+    const s = makeRun();
+    s.cash = 5000;
+    s.skills.leverage = 2;
+    s.skills.short = 1;
+    asset(s, 'SLOP').price = 100;
+    assert.equal(openPosition(s, 'SLOP', 'long', 500, 5), null);
+    assert.equal('tpPrice' in s.positions[0], false);
+    assert.equal('slPrice' in s.positions[0], false);
+
+    assert.equal(openPosition(s, 'SLOP', 'short', 500, 1, { tpPct: 1, slPct: 0.35 }), null);
+    assert.equal('tpPrice' in s.positions[1], false);
+    assert.ok(Math.abs(s.positions[1].slPrice - 135) < 1e-9);
+
+    assert.equal(openPosition(s, 'SLOP', 'long', 500, 5, { tpPrice: 123, slPrice: 91 }), null);
+    assert.equal(s.positions[2].tpPrice, 123);
+    assert.equal(s.positions[2].slPrice, 91);
+  });
+
+  it('executes TP/SL on long & short with fees, boons, Loss Harvester, and dedicated toasts', () => {
+    const s = makeRun({ archetype: 'influencer' }); // fee-neutral archetype
+    s.cash = 5000;
+    s.skills.leverage = 2;
+    s.skills.short = 1;
+    s.boons.carry = 1;
+    s.boons.taxwriteoff = 1;
+    const a = asset(s, 'SLOP');
+    a.price = 100;
+
+    // Long TP (+50% ROI at 5x -> price 110)
+    openPosition(s, 'SLOP', 'long', 500, 5, { tpPct: 0.5, slPct: 0.2 });
+    const cashAfterLongOpen = s.cash;
+    capturedToasts = [];
+    a.price = 110;
+    checkLiquidations(s);
+    assert.equal(s.positions.length, 0);
+    assert.equal(s.stats.wins, 1);
+    const grossLongPnl = 250 - 25 * 110 * FEE_STEPS[0];
+    const expectedLongPnl = grossLongPnl * 1.08;
+    assert.ok(Math.abs(s.cash - (cashAfterLongOpen + 500 + expectedLongPnl)) < 1e-6);
+    assert.ok(capturedToasts.some(t => t.tone === 'good' && t.msg.startsWith('🎯 Take-profit hit on $SLOP:')));
+
+    // Short TP (+50% ROI at 5x -> price 90)
+    a.price = 100;
+    openPosition(s, 'SLOP', 'short', 500, 5, { tpPct: 0.5, slPct: 0.2 });
+    capturedToasts = [];
+    a.price = 90;
+    checkLiquidations(s);
+    assert.equal(s.positions.length, 0);
+    assert.equal(s.stats.wins, 2);
+    assert.ok(capturedToasts.some(t => t.tone === 'good' && t.msg.startsWith('🎯 Take-profit hit on $SLOP:')));
+
+    // Short SL (-20% ROI at 5x -> price 104) + Loss Harvester debt shave
+    a.price = 100;
+    const debtBefore = s.debt;
+    openPosition(s, 'SLOP', 'short', 500, 5, { tpPct: 0.5, slPct: 0.2 });
+    capturedToasts = [];
+    a.price = 104;
+    checkLiquidations(s);
+    assert.equal(s.positions.length, 0);
+    assert.equal(s.stats.losses, 1);
+    assert.ok(s.debt < debtBefore);
+    assert.ok(capturedToasts.some(t => t.tone === 'bad' && t.msg.startsWith('🛑 Stop-loss triggered on $SLOP:')));
+
+    // Legacy position without tpPrice/slPrice remains unaffected
+    a.price = 100;
+    openPosition(s, 'SLOP', 'long', 500, 2);
+    delete s.positions[0].tpPrice;
+    delete s.positions[0].slPrice;
+    a.price = 130;
+    checkLiquidations(s);
+    assert.equal(s.positions.length, 1);
+  });
+
+  it('enforces exact deterministic checkLiquidations priority: Rug Surfer -> Trailing Stop -> TP -> SL -> Seatbelt -> Liquidation/Second Wind', () => {
+    // 1. Rug Surfer > Trailing Stop & SL
+    const s1 = makeRun();
+    s1.cash = 5000;
+    s1.skills.leverage = 1;
+    s1.boons.rugsurfer = 1;
+    s1.boons.trailing = 1;
+    const m1 = asset(s1, 'MOONPUP');
+    m1.price = 100;
+    openPosition(s1, 'MOONPUP', 'long', 400, 2, { slPct: 0.5 });
+    s1.positions[0].peak = 800; // armed trail
+    s1.positions[0].rugged = true;
+    const cash1 = s1.cash;
+    m1.price = 50; // triggers trail, SL, and rugsurf
+    checkLiquidations(s1);
+    assert.equal(s1.positions.length, 0);
+    assert.equal(s1.cash, cash1 + 200); // rugsurf 50% bailout
+
+    // 2. Trailing Stop > TP & SL
+    const s2 = makeRun();
+    s2.cash = 5000;
+    s2.skills.leverage = 1;
+    s2.boons.trailing = 1;
+    asset(s2, 'SLOP').price = 100;
+    openPosition(s2, 'SLOP', 'long', 500, 2, { tpPrice: 125, slPrice: 125 });
+    s2.positions[0].peak = 1000; // armed; 0.75 * 1000 = 750 at price 125
+    capturedToasts = [];
+    asset(s2, 'SLOP').price = 125;
+    checkLiquidations(s2);
+    assert.equal(s2.positions.length, 0);
+    assert.ok(capturedToasts.some(t => t.msg.includes('Trailing stop')));
+
+    // 3. TP > SL
+    const s3 = makeRun();
+    s3.cash = 5000;
+    s3.skills.leverage = 1;
+    asset(s3, 'SLOP').price = 100;
+    openPosition(s3, 'SLOP', 'long', 500, 2, { tpPrice: 110, slPrice: 115 });
+    capturedToasts = [];
+    asset(s3, 'SLOP').price = 112;
+    checkLiquidations(s3);
+    assert.equal(s3.positions.length, 0);
+    assert.ok(capturedToasts.some(t => t.msg.startsWith('🎯 Take-profit hit')));
+
+    // 4. SL > Seatbelt
+    const s4 = makeRun();
+    s4.cash = 5000;
+    s4.skills.leverage = 2;
+    s4.skills.seatbelt = 1;
+    asset(s4, 'SLOP').price = 100;
+    openPosition(s4, 'SLOP', 'long', 500, 5, { slPct: 0.5 }); // slPrice = 90; seatbelt = 88
+    capturedToasts = [];
+    asset(s4, 'SLOP').price = 87;
+    checkLiquidations(s4);
+    assert.equal(s4.positions.length, 0);
+    assert.ok(capturedToasts.some(t => t.msg.startsWith('🛑 Stop-loss triggered')));
+
+    // 5. SL > Second Wind / Liquidation (secondwind preserved!)
+    const s5 = makeRun();
+    s5.cash = 5000;
+    s5.skills.leverage = 2;
+    s5.boons.secondwind = 1;
+    asset(s5, 'SLOP').price = 100;
+    openPosition(s5, 'SLOP', 'long', 500, 5, { slPct: 0.5 }); // slPrice = 90
+    capturedToasts = [];
+    asset(s5, 'SLOP').price = 70; // v <= 0
+    checkLiquidations(s5);
+    assert.equal(s5.positions.length, 0);
+    assert.equal(s5.boons.secondwind, 1);
+    assert.equal(s5.stats.liquidations, 0);
+    assert.ok(capturedToasts.some(t => t.msg.startsWith('🛑 Stop-loss triggered')));
+
+    // 6. Seatbelt > Second Wind / Liquidation
+    const s6 = makeRun();
+    s6.cash = 5000;
+    s6.skills.leverage = 2;
+    s6.skills.seatbelt = 1;
+    s6.boons.secondwind = 1;
+    asset(s6, 'SLOP').price = 100;
+    openPosition(s6, 'SLOP', 'long', 500, 5);
+    capturedToasts = [];
+    asset(s6, 'SLOP').price = 70; // v <= 0
+    checkLiquidations(s6);
+    assert.equal(s6.positions.length, 0);
+    assert.equal(s6.boons.secondwind, 1);
+    assert.equal(s6.stats.liquidations, 0);
+    assert.ok(capturedToasts.some(t => t.msg.includes('Seatbelt')));
+  });
+
+  it('computes trailingStopPrice and partialClosePosition math with p.peak scaling and guards', () => {
+    const s = makeRun({ archetype: 'influencer' }); // fee-neutral archetype
+    s.cash = 5000;
+    s.skills.leverage = 1;
+    s.boons.carry = 1;
+    s.boons.trailing = 1;
+    const a = asset(s, 'SLOP');
+    a.price = 100;
+
+    // Invalid guards
+    assert.equal(partialClosePosition(s, 999, 0.5), 'Position not found');
+    openPosition(s, 'SLOP', 'long', 1000, 2, { tpPct: 1, slPct: 0.5 });
+    const pos = s.positions[0];
+    assert.equal(partialClosePosition(s, pos.id, 0), 'Invalid close fraction');
+    assert.equal(partialClosePosition(s, pos.id, -0.5), 'Invalid close fraction');
+    assert.equal(partialClosePosition(s, pos.id, 1.5), 'Invalid close fraction');
+    assert.equal(partialClosePosition(s, pos.id, NaN), 'Invalid close fraction');
+
+    // Unarmed peak (+40% -> peak 1400 < 1500): trailingStopPrice is null
+    a.price = 120; // v = 1400
+    checkLiquidations(s);
+    assert.equal(trailingStopPrice(s, pos), null);
+
+    // 50% partial close scales margin, qty, and peak proportionally; keeps wins/losses at 0; preserves TP/SL
+    const cashBeforePartial = s.cash;
+    const xpBefore = s.xp;
+    capturedToasts = [];
+    assert.equal(partialClosePosition(s, pos.id, 0.5), null);
+    assert.equal(s.positions.length, 1);
+    assert.equal(pos.margin, 500);
+    assert.equal(pos.qty, 10);
+    assert.equal(pos.peak, 700);
+    assert.equal(pos.tpPrice, 150);
+    assert.equal(pos.slPrice, 75);
+    assert.equal(s.stats.wins, 0);
+    assert.equal(s.stats.losses, 0);
+    assert.ok(s.xp > xpBefore);
+    // Remaining slice peak (700) is still < 1.5 * 500 (750), so NOT falsely armed!
+    assert.equal(trailingStopPrice(s, pos), null);
+    const closeFee = 10 * 120 * FEE_STEPS[0];
+    const expectedPnl = (700 - closeFee - 500) * 1.08;
+    assert.ok(Math.abs(s.cash - (cashBeforePartial + 500 + expectedPnl)) < 1e-6);
+    assert.ok(Math.abs(s.stats.realized - expectedPnl) < 1e-6);
+    assert.ok(Math.abs(s.stats.biggestWin - expectedPnl) < 1e-6);
+    assert.ok(capturedToasts.some(t => t.tone === 'good' && t.msg.startsWith('✂️ Closed 50% of $SLOP:')));
+
+    // Armed trailing stop: price moves up to 150 -> v = 500 + 10*50 = 1000 (2x margin), peak = 1000
+    a.price = 150;
+    // avoid triggering TP (150) during checkLiquidations by setting tpPrice higher for trail test
+    pos.tpPrice = 200;
+    checkLiquidations(s);
+    const trailBefore = trailingStopPrice(s, pos);
+    assert.ok(trailBefore !== null);
+    assert.ok(Math.abs(posValue(pos, trailBefore) - pos.peak * 0.75) < 1e-6);
+
+    // Partial close 50% while armed keeps exact trailingStopPrice!
+    assert.equal(partialClosePosition(s, pos.id, 0.5), null);
+    assert.equal(pos.margin, 250);
+    assert.equal(pos.qty, 5);
+    assert.equal(pos.peak, 500);
+    assert.ok(Math.abs(trailingStopPrice(s, pos) - trailBefore) < 1e-9);
+
+    // fraction = 1 closes position fully and records win
+    assert.equal(partialClosePosition(s, pos.id, 1), null);
+    assert.equal(s.positions.length, 0);
+    assert.equal(s.stats.wins, 1);
+  });
+
+  it('flips positions cleanly with side legality, Boss 3 shortBan, Boss 4 levCap, freeday, and zero-proceeds guards', () => {
+    const s = makeRun({ archetype: 'influencer' }); // fee-neutral archetype
+    s.cash = 2000;
+    s.skills.leverage = 2;
+    const a = asset(s, 'SLOP');
+    a.price = 100;
+
+    assert.equal(flipPosition(s, 999), 'Position not found');
+
+    // Long -> Short rejected when short is locked, without closing original Long
+    openPosition(s, 'SLOP', 'long', 500, 5, { tpPct: 0.5, slPct: 0.2 });
+    const cashLocked = s.cash;
+    assert.equal(flipPosition(s, s.positions[0].id), 'Short selling is locked');
+    assert.equal(s.positions.length, 1);
+    assert.equal(s.positions[0].side, 'long');
+    assert.equal(s.cash, cashLocked);
+
+    // Long -> Short rejected during Boss 3 shortBan, without closing original Long
+    s.skills.short = 1;
+    s.boss = { act: 3 };
+    assert.equal(flipPosition(s, s.positions[0].id), 'Short selling is banned this week');
+    assert.equal(s.positions.length, 1);
+    s.boss = null;
+
+    // Long -> Short succeeds: reinvests exact close payout, clears TP/SL
+    a.price = 110; // value = 500 + 25*10 = 750; close fee = 25*110*0.01 = 27.5; payout = 722.5
+    const cashBeforeFlip = s.cash;
+    const tradesBefore = s.stats.trades;
+    assert.equal(flipPosition(s, s.positions[0].id), null);
+    assert.equal(s.positions.length, 1);
+    const flipped = s.positions[0];
+    assert.equal(flipped.side, 'short');
+    assert.equal(flipped.lev, 5);
+    assert.equal('tpPrice' in flipped, false);
+    assert.equal('slPrice' in flipped, false);
+    assert.equal(s.stats.trades, tradesBefore + 1);
+    const expectedPayout = 750 - 25 * 110 * FEE_STEPS[0];
+    const expectedNewMargin = expectedPayout / (1 + 5 * FEE_STEPS[0]);
+    assert.ok(Math.abs(flipped.margin - expectedNewMargin) < 1e-9);
+    // Unrelated wallet cash untouched!
+    assert.ok(Math.abs(s.cash - cashBeforeFlip) < 1e-6);
+
+    // Short -> Long succeeds EVEN during Boss 3 shortBan!
+    s.boss = { act: 3 };
+    assert.equal(flipPosition(s, flipped.id), null);
+    assert.equal(s.positions.length, 1);
+    assert.equal(s.positions[0].side, 'long');
+    s.boss = null;
+
+    // Boss 4 levCap clamp: 25x position flips to 5x
+    s.skills.leverage = 4;
+    openPosition(s, 'SLOP', 'long', 200, 25);
+    const pos25 = s.positions[s.positions.length - 1];
+    s.boss = { act: 4 };
+    assert.equal(flipPosition(s, pos25.id), null);
+    const clampedPos = s.positions[s.positions.length - 1];
+    assert.equal(clampedPos.side, 'short');
+    assert.equal(clampedPos.lev, 5);
+    s.boss = null;
+
+    // Comp Account (freeday) makes flipped open free and sets freeUsed
+    const sFree = makeRun({ archetype: 'influencer' }); // fee-neutral archetype
+    sFree.cash = 1000;
+    sFree.skills.leverage = 1;
+    sFree.skills.short = 1;
+    asset(sFree, 'SLOP').price = 100;
+    openPosition(sFree, 'SLOP', 'long', 500, 2);
+    sFree.boons.freeday = 1;
+    sFree.daily.freeUsed = false;
+    assert.equal(flipPosition(sFree, sFree.positions[0].id), null);
+    assert.equal(sFree.daily.freeUsed, true);
+    const closeProceeds = 500 - 10 * 100 * FEE_STEPS[0];
+    assert.ok(Math.abs(sFree.positions[0].margin - closeProceeds) < 1e-9);
+
+    // Zero/negative proceeds guard preserves original position
+    const sZero = makeRun({ archetype: 'influencer' }); // fee-neutral archetype
+    sZero.cash = 1000;
+    sZero.skills.leverage = 2;
+    sZero.skills.short = 1;
+    const az = asset(sZero, 'SLOP');
+    az.price = 100;
+    openPosition(sZero, 'SLOP', 'long', 500, 5);
+    az.price = 80; // v = 0, close fee > 0 -> estProceeds = 0
+    assert.equal(flipPosition(sZero, sZero.positions[0].id), 'Not enough proceeds to flip');
+    assert.equal(sZero.positions.length, 1);
+    assert.equal(sZero.positions[0].side, 'long');
   });
 });

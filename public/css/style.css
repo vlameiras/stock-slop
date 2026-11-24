@@ -60,7 +60,7 @@ h2 { font: 600 11px var(--mono); letter-spacing: 0.15em; text-transform: upperca
 .speed button.on { background: var(--gold); color: #000; border-color: var(--gold); }
 
 /* ---------- menu ---------- */
-#menu { display: flex; gap: 8px; padding: 8px 18px; border-bottom: 1px solid var(--line); align-items: center; }
+#menu { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 18px; border-bottom: 1px solid var(--line); align-items: center; }
 #menu button {
   background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
   padding: 6px 12px; position: relative;
@@ -123,7 +123,12 @@ main {
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .chips button { background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; padding: 4px 10px; font-size: 12px; }
 .chips button.on { background: var(--violet); border-color: var(--violet); color: #fff; font-weight: 800; }
+.chips button.tp-on { background: var(--up); border-color: var(--up); color: #032; font-weight: 800; }
+.chips button.sl-on { background: var(--down); border-color: var(--down); color: #300; font-weight: 800; }
 .chips button.locked { opacity: 0.35; }
+.tpsl-row > label { flex-shrink: 0; }
+.tpsl-groups { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.chip-lbl { color: var(--muted); font-size: 11px; align-self: center; margin-right: 2px; }
 .trade-info { color: var(--muted); font-size: 11px; min-height: 16px; padding-left: 90px; }
 .trade-row.buttons { padding-left: 90px; }
 .big { border: none; border-radius: 8px; padding: 10px 22px; font-weight: 800; font-size: 14px; letter-spacing: 0.05em; }
@@ -141,8 +146,14 @@ main {
 .pos .tag.short { background: rgba(255, 77, 109, 0.15); color: var(--down); }
 .pos .pnl { text-align: right; font-weight: 800; font-variant-numeric: tabular-nums; }
 .pos .meta { color: var(--muted); font-size: 11px; }
-.pos button { background: none; border: 1px solid var(--line); border-radius: 4px; font-size: 11px; padding: 1px 8px; }
+.pos-acts { display: flex; gap: 4px; justify-content: flex-end; align-items: center; }
+.pos button { background: none; border: 1px solid var(--line); border-radius: 4px; font-size: 11px; padding: 2px 6px; }
 .pos button:hover { border-color: var(--text); }
+.pos-orders { color: var(--muted); font-size: 11px; grid-column: 1 / -1; }
+.pos-orders:empty { display: none; }
+.pos-orders .tp { color: var(--up); }
+.pos-orders .sl { color: #ff8c42; }
+.pos-orders .trail { color: #a78bfa; }
 .pos.danger { box-shadow: inset 0 0 0 1px var(--down); animation: pulse 0.6s infinite; }
 .empty { color: var(--muted); font-size: 12px; padding: 6px 0; }
 
@@ -191,6 +202,12 @@ main {
 .btn.primary { background: var(--gold); color: #000; border-color: var(--gold); font-weight: 800; }
 .btn.danger { border-color: var(--down); color: var(--down); }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+kbd {
+  display: inline-block; padding: 1px 5px; font: 600 11px var(--mono);
+  background: var(--panel-2); border: 1px solid var(--line); border-bottom-width: 2px;
+  border-radius: 4px; color: var(--gold);
+}
+.help-keys { display: grid; grid-template-columns: auto 1fr; gap: 6px 14px; align-items: center; margin: 10px 0 16px; font-size: 12px; }
 
 /* skills */
 .branches { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
@@ -242,8 +259,9 @@ main {
 .legacy-big { font: 40px var(--display); color: var(--gold); }
 
 /* ---------- run chips (modifier, boss week, boons) ---------- */
-#hud-chips { display: flex; gap: 6px; align-items: center; }
+#hud-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 #menu #hud-chips button { padding: 4px 10px; font-size: 12px; }
+.chip-arch { border-color: var(--amber) !important; color: var(--text); }
 .chip-mod { border-color: var(--violet) !important; }
 .chip-boss { border-color: var(--down) !important; color: var(--down); font-weight: 800; animation: pulse 1.2s infinite; }
 .chip-daily { border-color: var(--gold) !important; color: var(--gold); }
@@ -282,6 +300,22 @@ main {
 .modal-tag { display: inline-block; font-size: 11px; font-weight: 800; letter-spacing: 0.12em; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--gold); color: var(--gold); margin-bottom: 8px; }
 .modbox { background: var(--panel-2); border: 1px solid var(--violet); border-radius: 10px; padding: 10px 14px; margin: 12px 0; }
 .passive-box { background: rgba(255, 176, 32, 0.08); border: 1px solid var(--amber); border-radius: 10px; padding: 10px 14px; margin: 12px 0; font-size: 12px; }
+.arch-box { background: var(--panel-2); border: 1px solid rgba(61, 255, 139, 0.45); border-radius: 10px; padding: 10px 14px; margin: 12px 0; font-size: 12px; }
+.arch-box-head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; }
+.arch-box-fx { margin-top: 4px; font-size: 11px; }
+.arch-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 10px 0 14px; }
+.arch-card {
+  background: var(--panel-2); border: 2px solid var(--line); border-radius: 10px; padding: 10px 12px;
+  text-align: left; display: flex; flex-direction: column; gap: 4px; transition: transform 0.12s, border-color 0.12s;
+}
+.arch-card:hover { transform: translateY(-2px); border-color: var(--muted); }
+.arch-card.on { border-color: var(--gold); background: rgba(255, 204, 51, 0.08); }
+.arch-head { display: flex; align-items: center; gap: 6px; font-weight: 800; font-size: 13px; }
+.arch-head .ic { font-size: 18px; line-height: 1; }
+.arch-kit { font-size: 11px; color: var(--muted); }
+.arch-perk, .arch-flaw { font-size: 11px; line-height: 1.35; }
+.intro-kv { margin: 12px 0; }
+.stats .wide { grid-column: 1 / -1; }
 
 /* ---------- daily leaderboard ---------- */
 .board { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 8px; }
@@ -359,4 +393,7 @@ body.paused main { filter: saturate(0.4) brightness(0.8); }
   #side { grid-column: 1 / -1; flex-direction: row; }
   .boons { grid-template-columns: 1fr; }
   body { overflow: auto; }
+}
+@media (max-width: 640px) {
+  .kv { grid-template-columns: repeat(2, 1fr); }
 }
