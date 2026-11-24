@@ -74,20 +74,39 @@
           <label>Margin $</label>
           <input id="amount" type="number" min="0" step="any" placeholder="0.00" />
           <div class="chips" id="pct">
-            <button data-pct="0.1">10%</button>
-            <button data-pct="0.25">25%</button>
-            <button data-pct="0.5">50%</button>
-            <button data-pct="1">MAX</button>
+            <button data-pct="0.1" title="10% of max margin (Q)">10%</button>
+            <button data-pct="0.25" title="25% of max margin (W)">25%</button>
+            <button data-pct="0.5" title="50% of max margin (E)">50%</button>
+            <button data-pct="1" title="100% max margin (R)">MAX</button>
           </div>
         </div>
         <div class="trade-row">
           <label>Leverage</label>
           <div class="chips" id="leverage"></div>
         </div>
+        <div class="trade-row tpsl-row">
+          <label>TP / SL</label>
+          <div class="tpsl-groups">
+            <div class="chips" id="tp">
+              <span class="chip-lbl">TP</span>
+              <button data-tp="0" class="on">Off</button>
+              <button data-tp="0.25">+25%</button>
+              <button data-tp="0.5">+50%</button>
+              <button data-tp="1">+100%</button>
+            </div>
+            <div class="chips" id="sl">
+              <span class="chip-lbl">SL</span>
+              <button data-sl="0" class="on">Off</button>
+              <button data-sl="0.2">-20%</button>
+              <button data-sl="0.35">-35%</button>
+              <button data-sl="0.5">-50%</button>
+            </div>
+          </div>
+        </div>
         <div class="trade-info" id="trade-info"></div>
         <div class="trade-row buttons">
-          <button id="btn-long" class="big long">▲ LONG</button>
-          <button id="btn-short" class="big short">▼ SHORT</button>
+          <button id="btn-long" class="big long" title="Open Long (B / L)">▲ LONG</button>
+          <button id="btn-short" class="big short" title="Open Short (S)">▼ SHORT</button>
           <button id="btn-shill" class="big shill" hidden>📣 SHILL</button>
         </div>
       </div>
@@ -95,7 +114,7 @@
 
     <section id="side">
       <div class="panel">
-        <div class="panel-head"><h2>Positions</h2><button id="btn-close-all" class="ghost">Close all</button></div>
+        <div class="panel-head"><h2>Positions</h2><button id="btn-close-all" class="ghost" title="Close all positions (Shift+X)">Close all</button></div>
         <div id="positions"></div>
       </div>
       <div class="panel" id="whispers-panel" hidden>
