@@ -1,0 +1,15 @@
+{
+  "name": "stock-slop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A degenerate trading roguelite: gamble on fictional stocks and memecoins to pay off an escalating chain of loan sharks.",
+  "scripts": {
+    "start": "node server.js",
+    "sim": "node scripts/sim.js",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^4.168.0"
+  }
+}

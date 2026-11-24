@@ -1,0 +1,183 @@
+import { HEADLINES, HISTORY_LEN, SECTOR_NAMES } from './data.js';
+import { gauss, rand, randInt, pick, chance, fill, bus } from './util.js';
+
+export const EVENT_LEAD = 30;                     // ticks between an event being scheduled and firing
+export const INSIDER_LEAD = [0, 8, 15, 24];       // ticks of advance notice per Insider rank
+export const RUGDAR_LEAD = 25;
+const EVENT_CHANCE = 1 / 22;                      // per tick
+const MEAN_REVERSION = 0.002;
+const FAKE_RATE = 0.3;                            // share of asset-specific rumors that never happen
+const BETA = { stock: 0.5, crypto: 0.7, meme: 0.4 }; // how much of an asset's noise is its sector's
+
+// Market-wide mood: scales volatility and tilts drift for everyone.
+export const MOODS = {
+  calm:     { label: 'Calm',     vol: 0.7,  drift: 0 },
+  normal:   { label: 'Normal',   vol: 1,    drift: 0 },
+  euphoria: { label: 'Euphoria', vol: 1.25, drift: 0.0015 },
+  panic:    { label: 'Panic',    vol: 1.6,  drift: -0.002 },
+};
+const MOOD_WEIGHTS = { normal: 45, calm: 20, euphoria: 17, panic: 18 };
+const NEUTRAL = MOODS.normal;
+
+export function makeAsset(def) {
+  const a = {
+    sym: def.sym, name: def.name, kind: def.kind, sector: def.sector,
+    price: def.price, anchor: def.price, vol: def.vol, drift: def.drift,
+    history: [], dayOpen: def.price, regime: null,
+  };
+  for (let i = 0; i < 200; i++) stepAsset(a, gauss());
+  a.dayOpen = a.price;
+  return a;
+}
+
+// z = this tick's shared sector shock (standard normal); mood scales vol and drift.
+export function stepAsset(a, z = 0, mood = NEUTRAL) {
+  let mu = a.drift + mood.drift;
+  let sigma = a.vol * mood.vol;
+  if (a.regime) {
+    mu += a.regime.drift;
+    sigma *= a.regime.volMul;
+    if (--a.regime.ticks <= 0) a.regime = null;
+  }
+  a.anchor *= Math.exp(a.drift);
+  mu -= Math.log(a.price / a.anchor) * MEAN_REVERSION;
+  const b = BETA[a.kind] ?? 0.5;
+  const noise = Math.sqrt(1 - b * b) * gauss() + b * z; // variance stays 1; b of it is shared
+  a.price = Math.max(a.price * Math.exp(mu + sigma * noise), 1e-10);
+  a.history.push(a.price);
+  if (a.history.length > HISTORY_LEN) a.history.shift();
+}
+
+function tickMood(s) {
+  s.mood ||= { name: 'normal', ticks: randInt(60, 120) };
+  if (--s.mood.ticks > 0) return;
+  const total = Object.values(MOOD_WEIGHTS).reduce((x, y) => x + y, 0);
+  let r = Math.random() * total, next = 'normal';
+  for (const [k, w] of Object.entries(MOOD_WEIGHTS)) if ((r -= w) < 0) { next = k; break; }
+  const changed = next !== s.mood.name;
+  s.mood = { name: next, ticks: randInt(90, 200) };
+  if (changed && next !== 'normal') {
+    const text = next === 'panic' ? 'Mood swings to PANIC. Everyone is selling and nobody knows what.'
+      : next === 'euphoria' ? 'Mood swings to EUPHORIA. Taxi drivers are giving stock tips.'
+      : 'Markets go quiet. Volatility takes a nap.';
+    pushNews(s, text, next === 'euphoria' ? 'good' : next === 'panic' ? 'bad' : 'info');
+  }
+}
+
+export function stepMarket(s) {
+  tickMood(s);
+  const mood = MOODS[s.mood.name];
+  const shocks = {};
+  for (const a of s.assets) shocks[a.sector] ??= gauss();
+  for (const a of s.assets) stepAsset(a, shocks[a.sector], mood);
+  if (chance(EVENT_CHANCE)) scheduleEvent(s);
+  const due = s.events.filter(e => e.fireAt <= s.t);
+  if (due.length) {
+    s.events = s.events.filter(e => e.fireAt > s.t);
+    due.forEach(e => fireEvent(s, e));
+  }
+}
+
+const TYPE_WEIGHTS = { pump: 28, dump: 26, noise: 16, sectorUp: 7, sectorDown: 7, marketUp: 5, marketDown: 5, moon: 3, rug: 5 };
+const ASSET_TYPES = ['pump', 'dump', 'moon', 'rug'];
+
+function pickType(s) {
+  const weights = { ...TYPE_WEIGHTS };
+  if (!s.assets.some(a => a.kind === 'meme')) delete weights.rug;
+  const total = Object.values(weights).reduce((x, y) => x + y, 0);
+  let r = Math.random() * total;
+  for (const [k, w] of Object.entries(weights)) if ((r -= w) < 0) return k;
+  return 'noise';
+}
+
+function scheduleEvent(s) {
+  const type = pickType(s);
+  let target = null, sector = null;
+  if (type === 'rug') target = pick(s.assets.filter(a => a.kind === 'meme'));
+  else if (['pump', 'dump', 'moon'].includes(type)) target = pick(s.assets);
+  else if (type === 'sectorUp' || type === 'sectorDown') sector = pick([...new Set(s.assets.map(a => a.sector))]);
+  // never stack two events on the same asset
+  if (target && s.events.some(e => e.sym === target.sym)) return;
+  const fake = ASSET_TYPES.includes(type) && chance(FAKE_RATE);
+  // confidence is a noisy hint at whether the rumor is real; real ones skew high, fakes skew low
+  const conf = fake ? rand(0.15, 0.6) : rand(0.55, 0.95);
+  let text;
+  if (target) text = fill(pick(HEADLINES[type]), target);
+  else if (sector) text = pick(HEADLINES[type]).replaceAll('{sector}', SECTOR_NAMES[sector]);
+  else text = pick(HEADLINES[type]);
+  s.events.push({ id: s.t + Math.random(), fireAt: s.t + EVENT_LEAD, type, sym: target?.sym ?? null, sector, text, fake, conf });
+}
+
+const TONE = { pump: 'good', moon: 'good', marketUp: 'good', sectorUp: 'good', dump: 'bad', rug: 'bad', marketDown: 'bad', sectorDown: 'bad', noise: 'info' };
+
+// A real asset event also nudges its sector peers a little.
+function spillover(s, a, dir) {
+  for (const b of s.assets) {
+    if (b.sector === a.sector && b.sym !== a.sym) setRegime(b, dir * b.vol * rand(0.2, 0.4), randInt(6, 12), 1.1);
+  }
+}
+
+function fireEvent(s, e) {
+  const a = e.sym && s.assets.find(x => x.sym === e.sym);
+  if (e.fake) {
+    // the rumor never happened; if you traded on it, that's on you
+    pushNews(s, fill(pick(HEADLINES.fizzle), a), 'info', e.sym);
+    return;
+  }
+  switch (e.type) {
+    case 'pump': setRegime(a, a.vol * rand(0.6, 1.5), randInt(10, 30), 1.4); spillover(s, a, 1); break;
+    case 'dump': setRegime(a, -a.vol * rand(0.6, 1.5), randInt(10, 30), 1.4); spillover(s, a, -1); break;
+    case 'moon': setRegime(a, a.vol * rand(2, 3), randInt(20, 35), 2); spillover(s, a, 1); break;
+    case 'rug':
+      a.price *= rand(0.03, 0.12);
+      a.anchor = a.price * 2.5; // dead-cat bounce over the following days
+      a.history[a.history.length - 1] = a.price;
+      setRegime(a, -a.vol, 4, 2);
+      break;
+    case 'sectorUp': s.assets.filter(x => x.sector === e.sector).forEach(x => setRegime(x, x.vol * rand(0.5, 0.9), randInt(12, 22), 1.3)); break;
+    case 'sectorDown': s.assets.filter(x => x.sector === e.sector).forEach(x => setRegime(x, -x.vol * rand(0.5, 0.9), randInt(12, 22), 1.3)); break;
+    case 'marketUp': s.assets.forEach(x => setRegime(x, x.vol * rand(0.3, 0.7), randInt(12, 20), 1.2)); break;
+    case 'marketDown': s.assets.forEach(x => setRegime(x, -x.vol * rand(0.3, 0.7), randInt(12, 20), 1.2)); break;
+  }
+  pushNews(s, e.text, TONE[e.type], e.sym);
+  if (e.type === 'rug' || e.type === 'moon') bus.emit('bigEvent', e);
+}
+
+function setRegime(a, drift, ticks, volMul) {
+  a.regime = { drift, ticks, volMul };
+  // part of the move sticks: shift the anchor so the price doesn't fully revert
+  a.anchor *= Math.exp(drift * ticks * 0.5);
+}
+
+export function pushNews(s, text, tone = 'info', sym = null) {
+  s.news.unshift({ t: s.t, text, tone, sym });
+  if (s.news.length > 40) s.news.length = 40;
+}
+
+// Events the player can currently see ahead of time, given their Intel skills.
+export function visibleWhispers(s) {
+  const insider = INSIDER_LEAD[s.skills.insider || 0];
+  const rugdar = s.skills.rugdar ? RUGDAR_LEAD : 0;
+  return s.events
+    .filter(e => {
+      const left = e.fireAt - s.t;
+      return left <= insider || (e.type === 'rug' && left <= rugdar);
+    })
+    .sort((x, y) => x.fireAt - y.fireAt);
+}
+
+export const confLabel = c => (c > 0.7 ? 'reliable' : c > 0.45 ? 'iffy' : 'dubious');
+
+// Shill Army: pump an asset right now, with a chance it backfires.
+export function shill(s, sym) {
+  const a = s.assets.find(x => x.sym === sym);
+  const backfire = chance(s.skills.shill >= 2 ? 0.15 : 0.25);
+  if (backfire) {
+    setRegime(a, -a.vol * 1.2, 20, 1.5);
+    pushNews(s, `Your 14 burner accounts shilling $${sym} got exposed. Everyone is dumping.`, 'bad', sym);
+  } else {
+    setRegime(a, a.vol * rand(1.0, 1.8), randInt(15, 25), 1.5);
+    pushNews(s, `"$${sym} is the next 100x" trends after a suspicious number of identical posts.`, 'good', sym);
+  }
+  return !backfire;
+}

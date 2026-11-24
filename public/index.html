@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>STOCK SLOP — a degenerate trading roguelite</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 100 100%27%3E%3Ctext y=%27.9em%27 font-size=%2790%27%3E%F0%9F%8E%B0%3C/text%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;800&family=Bungee&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header id="topbar">
+    <div class="brand">STOCK<span>SLOP</span></div>
+    <div class="stat"><label>Cash</label><b id="st-cash">—</b></div>
+    <div class="stat"><label>Net worth</label><b id="st-nw">—</b></div>
+    <div class="stat debt"><label id="st-creditor">Owed</label><b id="st-debt">—</b></div>
+    <div class="stat due">
+      <label>Weekly payment</label>
+      <b id="st-due">—</b>
+      <div class="bar"><i id="st-due-bar"></i></div>
+    </div>
+    <div class="stat"><label>Strikes</label><b id="st-strikes">—</b></div>
+    <div class="stat lvl">
+      <label id="st-level">LVL 1</label>
+      <div class="bar xp"><i id="st-xp-bar"></i></div>
+    </div>
+    <div class="clock">
+      <div id="st-day">Day 1</div>
+      <div class="bar day"><i id="st-day-bar"></i></div>
+      <div class="speed" id="speed">
+        <button data-speed="0" title="Pause (Space)">❚❚</button>
+        <button data-speed="1" class="on">1x</button>
+        <button data-speed="2">2x</button>
+        <button data-speed="4">4x</button>
+      </div>
+    </div>
+  </header>
+
+  <nav id="menu">
+    <button data-modal="skills">🧠 Skills <span class="badge" id="sp-badge" hidden>0</span></button>
+    <button data-modal="shark" id="btn-shark">🤌 Loan Shark</button>
+    <button data-modal="casino">🎰 Casino</button>
+    <button data-modal="legacy">👑 Legacy</button>
+    <button data-modal="help">❓ How to play</button>
+    <span class="spacer"></span>
+    <span id="act-title" class="act-title"></span>
+  </nav>
+
+  <main>
+    <section id="market" class="panel">
+      <h2>Market <span id="mood" class="mood"></span></h2>
+      <div id="market-list"></div>
+    </section>
+
+    <section id="center" class="panel">
+      <div class="chart-head">
+        <div>
+          <h2 id="chart-sym">—</h2>
+          <div id="chart-name" class="muted"></div>
+        </div>
+        <div class="chart-price">
+          <b id="chart-price">—</b>
+          <span id="chart-chg"></span>
+        </div>
+      </div>
+      <canvas id="chart"></canvas>
+
+      <div id="trade">
+        <div class="trade-row">
+          <label>Margin $</label>
+          <input id="amount" type="number" min="0" step="any" placeholder="0.00" />
+          <div class="chips" id="pct">
+            <button data-pct="0.1">10%</button>
+            <button data-pct="0.25">25%</button>
+            <button data-pct="0.5">50%</button>
+            <button data-pct="1">MAX</button>
+          </div>
+        </div>
+        <div class="trade-row">
+          <label>Leverage</label>
+          <div class="chips" id="leverage"></div>
+        </div>
+        <div class="trade-info" id="trade-info"></div>
+        <div class="trade-row buttons">
+          <button id="btn-long" class="big long">▲ LONG</button>
+          <button id="btn-short" class="big short">▼ SHORT</button>
+          <button id="btn-shill" class="big shill" hidden>📣 SHILL</button>
+        </div>
+      </div>
+    </section>
+
+    <section id="side">
+      <div class="panel">
+        <div class="panel-head"><h2>Positions</h2><button id="btn-close-all" class="ghost">Close all</button></div>
+        <div id="positions"></div>
+      </div>
+      <div class="panel" id="whispers-panel" hidden>
+        <h2>👂 Whispers</h2>
+        <div id="whispers"></div>
+      </div>
+      <div class="panel grow">
+        <h2>Newswire</h2>
+        <div id="news"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer id="tape"><div id="tape-inner"></div></footer>
+
+  <div id="modal-root" hidden><div class="modal" id="modal"></div></div>
+  <div id="toasts"></div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

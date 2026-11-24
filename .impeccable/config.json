@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "marquee",
+        "value": "*",
+        "files": [
+          "public/index.html"
+        ],
+        "createdAt": "2026-11-24T14:14:27.170Z",
+        "reason": "Claude: the bottom ticker tape is a deliberate stock-ticker genre element in a trading game (domain-appropriate motion); disabled under prefers-reduced-motion"
+      }
+    ]
+  }
+}

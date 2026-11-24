@@ -1,0 +1,66 @@
+import { SKILLS, PERKS } from './data.js';
+import { bus, toast } from './util.js';
+import { act } from './state.js';
+
+export const xpNeeded = level => Math.round(60 * Math.pow(level, 1.35));
+
+export function gainXP(s, amount) {
+  if (amount <= 0) return;
+  s.xp += amount * s.xpMult;
+  while (s.xp >= xpNeeded(s.level)) {
+    s.xp -= xpNeeded(s.level);
+    s.level++;
+    s.skillPoints++;
+    toast(`⭐ LEVEL ${s.level}! +1 skill point`, 'level');
+    bus.emit('levelUp', s.level);
+  }
+}
+
+// XP for realized profit is relative to the current act so it stays meaningful as numbers grow.
+export const profitXP = (s, profit) => Math.max(0, (profit / act(s).debt) * 600);
+
+export function skillStatus(s, def) {
+  const rank = s.skills[def.id] || 0;
+  const max = def.ranks.length;
+  if (rank >= max) return { rank, max, state: 'maxed' };
+  const missing = Object.entries(def.req || {}).filter(([id, r]) => (s.skills[id] || 0) < r);
+  if (missing.length) {
+    const names = missing.map(([id, r]) => `${SKILLS.find(x => x.id === id).name} ${toRoman(r)}`);
+    return { rank, max, state: 'locked', why: 'Requires ' + names.join(', ') };
+  }
+  const cost = def.cost[rank];
+  return { rank, max, cost, state: s.skillPoints >= cost ? 'buyable' : 'poor' };
+}
+
+export function buySkill(s, id) {
+  const def = SKILLS.find(x => x.id === id);
+  const st = skillStatus(s, def);
+  if (st.state !== 'buyable') return false;
+  s.skillPoints -= st.cost;
+  s.skills[id] = st.rank + 1;
+  toast(`${def.icon} ${def.name} ${toRoman(st.rank + 1)} unlocked`, 'level');
+  return true;
+}
+
+export function perkStatus(meta, def) {
+  const rank = meta.perks[def.id] || 0;
+  if (rank >= def.max) return { rank, state: 'maxed' };
+  const cost = def.cost(rank);
+  return { rank, cost, state: meta.legacy >= cost ? 'buyable' : 'poor' };
+}
+
+export function buyPerk(meta, id) {
+  const def = PERKS.find(x => x.id === id);
+  const st = perkStatus(meta, def);
+  if (st.state !== 'buyable') return false;
+  meta.legacy -= st.cost;
+  meta.perks[id] = st.rank + 1;
+  return true;
+}
+
+export function legacyForRun(s) {
+  const nw = Math.max(1, s.stats.peakNetWorth);
+  return Math.floor(s.level * 1.5 + s.stats.actsCleared * 10 + Math.log10(nw) * 2 + (s.won ? 50 : 0));
+}
+
+export const toRoman = n => ['', 'I', 'II', 'III', 'IV', 'V'][n] || String(n);
