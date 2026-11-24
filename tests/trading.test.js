@@ -33,21 +33,21 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
   });
 
   it('computes feeRate across skill ranks, modifiers, and Boss 2 Fee Hike', () => {
-    const s = makeRun();
+    const s = makeRun(); // default archetype is degen (+15% fees)
     for (let rank = 0; rank < FEE_STEPS.length; rank++) {
       s.skills.fees = rank;
-      assert.equal(feeRate(s), FEE_STEPS[rank]);
+      assert.ok(Math.abs(feeRate(s) - FEE_STEPS[rank] * 1.15) < 1e-12);
     }
     s.skills.fees = 0;
     s.modifier = 'bull';
-    assert.equal(feeRate(s), FEE_STEPS[0] * 3);
+    assert.ok(Math.abs(feeRate(s) - FEE_STEPS[0] * 3 * 1.15) < 1e-12);
     s.modifier = null;
     s.boss = { act: 2 };
-    assert.equal(feeRate(s), FEE_STEPS[0] * 3);
+    assert.ok(Math.abs(feeRate(s) - FEE_STEPS[0] * 3 * 1.15) < 1e-12);
   });
 
   it('computes leverageOptions across skill ranks, marginmate, and Boss 4 levCap', () => {
-    const s = makeRun();
+    const s = makeRun({ archetype: 'bear' });
     assert.deepEqual(leverageOptions(s), [1]);
     s.skills.leverage = 2;
     assert.deepEqual(leverageOptions(s), [1, 2, 5]);
@@ -98,11 +98,11 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
 
     const err = openPosition(s, 'SLOP', 'long', 500, 5);
     assert.equal(err, null);
-    const expectedFee = 500 * 5 * FEE_STEPS[0];
+    const expectedFee = 500 * 5 * FEE_STEPS[0] * 1.15;
     assert.ok(Math.abs(s.cash - (2000 - 500 - expectedFee)) < 1e-9);
     assert.equal(s.positions.length, 1);
     assert.equal(s.stats.trades, 1);
-    assert.equal(s.xp, 3);
+    assert.ok(Math.abs(s.xp - 3 * 1.15) < 1e-9);
 
     const pLong = s.positions[0];
     assert.equal(pLong.qty, 25);
@@ -124,8 +124,8 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
     s.cash = 1000;
     s.skills.leverage = 1;
 
-    // Standard maxMargin
-    assert.ok(Math.abs(maxMargin(s, 2) - 1000 / (1 + 2 * FEE_STEPS[0])) < 1e-9);
+    // Standard maxMargin (degen feeRate = 0.0115)
+    assert.ok(Math.abs(maxMargin(s, 2) - 1000 / (1 + 2 * FEE_STEPS[0] * 1.15)) < 1e-9);
 
     // Comp Account active and unused
     s.boons.freeday = 1;
@@ -153,23 +153,23 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
     const a = asset(s, 'SLOP');
     a.price = 100;
 
-    openPosition(s, 'SLOP', 'long', 500, 2); // qty = 10, fee = 10
-    a.price = 150; // value = 500 + 10*50 = 1000, close fee = 10*150*0.01 = 15
+    openPosition(s, 'SLOP', 'long', 500, 2); // qty = 10, degen feeRate = 0.0115
+    a.price = 150; // value = 500 + 10*50 = 1000, close fee = 10*150*0.0115 = 17.25 -> payout = 982.75
     const cashBeforeClose = s.cash;
     closePosition(s, s.positions[0].id, 'manual');
     assert.equal(s.positions.length, 0);
-    assert.ok(Math.abs(s.cash - (cashBeforeClose + 985)) < 1e-9);
-    assert.ok(Math.abs(s.stats.realized - 485) < 1e-9);
+    assert.ok(Math.abs(s.cash - (cashBeforeClose + 982.75)) < 1e-9);
+    assert.ok(Math.abs(s.stats.realized - 482.75) < 1e-9);
     assert.equal(s.stats.wins, 1);
-    assert.ok(Math.abs(s.stats.biggestWin - 485) < 1e-9);
+    assert.ok(Math.abs(s.stats.biggestWin - 482.75) < 1e-9);
 
     // Manual loss
     a.price = 100;
     openPosition(s, 'SLOP', 'long', 500, 2); // qty = 10
-    a.price = 80; // value = 500 - 200 = 300, close fee = 10*80*0.01 = 8 -> payout = 292 -> pnl = -208
+    a.price = 80; // value = 500 - 200 = 300, close fee = 10*80*0.0115 = 9.2 -> payout = 290.8 -> pnl = -209.2
     closePosition(s, s.positions[0].id, 'manual');
     assert.equal(s.stats.losses, 1);
-    assert.ok(Math.abs(s.stats.realized - (485 - 208)) < 1e-9);
+    assert.ok(Math.abs(s.stats.realized - (482.75 - 209.2)) < 1e-9);
   });
 
   it('liquidates positions at zero when unshielded (long and short)', () => {
@@ -214,7 +214,7 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
     assert.equal(s.positions.length, 0);
     assert.equal(s.stats.liquidations, 0);
     assert.equal(s.stats.losses, 1);
-    const closeFee = 25 * 88 * FEE_STEPS[0];
+    const closeFee = 25 * 88 * FEE_STEPS[0] * 1.15;
     assert.ok(Math.abs(s.cash - (cashAfterOpen + (200 - closeFee))) < 1e-9);
   });
 
@@ -387,7 +387,7 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
     const expectedCut = Math.min(Math.max(0, debtBefore - 1), loss * 0.05);
     assert.ok(Math.abs((debtBefore - s.debt) - expectedCut) < 1e-6);
     const expectedHarvestXP = Math.min(20, Math.max(2, Math.round((loss / ACTS[0].debt) * 90)));
-    assert.equal(s.xp - xpBefore, expectedHarvestXP + 1);
+    assert.ok(Math.abs((s.xp - xpBefore) - (expectedHarvestXP + 1.15)) < 1e-9);
 
     // Debt clamp >= 1 when debt is small
     const sSmall = makeRun();
@@ -448,7 +448,7 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
   });
 
   it('executes TP/SL on long & short with fees, boons, Loss Harvester, and dedicated toasts', () => {
-    const s = makeRun();
+    const s = makeRun({ archetype: 'influencer' }); // fee-neutral archetype
     s.cash = 5000;
     s.skills.leverage = 2;
     s.skills.short = 1;
@@ -592,7 +592,7 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
   });
 
   it('computes trailingStopPrice and partialClosePosition math with p.peak scaling and guards', () => {
-    const s = makeRun();
+    const s = makeRun({ archetype: 'influencer' }); // fee-neutral archetype
     s.cash = 5000;
     s.skills.leverage = 1;
     s.boons.carry = 1;
@@ -660,7 +660,7 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
   });
 
   it('flips positions cleanly with side legality, Boss 3 shortBan, Boss 4 levCap, freeday, and zero-proceeds guards', () => {
-    const s = makeRun();
+    const s = makeRun({ archetype: 'influencer' }); // fee-neutral archetype
     s.cash = 2000;
     s.skills.leverage = 2;
     const a = asset(s, 'SLOP');
@@ -720,7 +720,7 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
     s.boss = null;
 
     // Comp Account (freeday) makes flipped open free and sets freeUsed
-    const sFree = makeRun();
+    const sFree = makeRun({ archetype: 'influencer' }); // fee-neutral archetype
     sFree.cash = 1000;
     sFree.skills.leverage = 1;
     sFree.skills.short = 1;
@@ -734,7 +734,7 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
     assert.ok(Math.abs(sFree.positions[0].margin - closeProceeds) < 1e-9);
 
     // Zero/negative proceeds guard preserves original position
-    const sZero = makeRun();
+    const sZero = makeRun({ archetype: 'influencer' }); // fee-neutral archetype
     sZero.cash = 1000;
     sZero.skills.leverage = 2;
     sZero.skills.short = 1;

@@ -1,14 +1,14 @@
 import { FEE_STEPS, LEVERAGE_STEPS } from './data.js';
 import { act, asset, posValue, skill } from './state.js';
 import { gainXP, profitXP } from './progression.js';
-import { boon, bossFx, feeMul, modifier } from './fx.js';
+import { boon, bossFx, feeMul, levXpMul, longProfitTax, modifier, shortFeeMul } from './fx.js';
 import { bus, toast, fmtMoney } from './util.js';
 
 const SEATBELT_FLOOR = 0.4; // seatbelt closes the position when 40% of margin is left
 const TRAIL_ARM = 1.5;      // the Trailing Stop boon arms once a position is worth 150% of its margin...
 const TRAIL_GIVEBACK = 0.75; // ...and closes it if the value falls to 75% of its peak
 
-export const feeRate = s => FEE_STEPS[skill(s, 'fees')] * feeMul(s);
+export const feeRate = (s, side = 'long') => FEE_STEPS[skill(s, 'fees')] * feeMul(s) * (side === 'short' ? shortFeeMul(s) : 1);
 export const leverageOptions = s => {
   const tiers = Math.min(LEVERAGE_STEPS.length, skill(s, 'leverage') + boon(s, 'marginmate') + 1);
   const cap = bossFx(s).levCap ?? Infinity;
@@ -23,14 +23,14 @@ export const bailFloor = s => (skill(s, 'seatbelt') ? SEATBELT_FLOOR : 0);
 export const lossAllowed = s => 1 - bailFloor(s);
 
 // The opening fee, after the Comp Account boon (first trade of each day is free).
-export const effectiveOpenFeeRate = s => (boon(s, 'freeday') && !s.daily?.freeUsed ? 0 : feeRate(s));
+export const effectiveOpenFeeRate = (s, side = 'long') => (boon(s, 'freeday') && !s.daily?.freeUsed ? 0 : feeRate(s, side));
 
-export function openFee(s, margin, lev) {
-  return margin * lev * effectiveOpenFeeRate(s);
+export function openFee(s, margin, lev, side = 'long') {
+  return margin * lev * effectiveOpenFeeRate(s, side);
 }
 
 // Largest margin you can post given cash, leverage and the opening fee.
-export const maxMargin = (s, lev) => Math.max(0, s.cash / (1 + lev * effectiveOpenFeeRate(s)));
+export const maxMargin = (s, lev, side = 'long') => Math.max(0, s.cash / (1 + lev * effectiveOpenFeeRate(s, side)));
 
 export function liquidationPrice(s, p) {
   const move = (p.margin * lossAllowed(s)) / p.qty;
@@ -66,10 +66,10 @@ export function openPosition(s, sym, side, margin, lev, opts = {}) {
   if (side === 'short' && !canShort(s)) return 'Short selling is locked';
   if (!leverageOptions(s).includes(lev)) return 'Leverage locked';
   if (!(margin > 0)) return 'Enter an amount';
-  const fee = openFee(s, margin, lev);
+  const fee = openFee(s, margin, lev, side);
   const eps = Math.max(1e-6, s.cash * 1e-12);
   if (margin + fee > s.cash + eps) return 'Not enough cash';
-  if (fee === 0 && margin * lev * feeRate(s) > 0) (s.daily ||= {}).freeUsed = true;
+  if (fee === 0 && margin * lev * feeRate(s, side) > 0) (s.daily ||= {}).freeUsed = true;
   s.cash = Math.max(0, s.cash - margin - fee);
   const { tpPct, slPct, tpPrice, slPrice } = opts || {};
   const { tpPrice: calcTp, slPrice: calcSl } = tpSlPrices(a.price, side, lev, tpPct, slPct);
@@ -83,7 +83,7 @@ export function openPosition(s, sym, side, margin, lev, opts = {}) {
   if (finalSl !== undefined) pos.slPrice = finalSl;
   s.positions.push(pos);
   s.stats.trades++;
-  gainXP(s, 3);
+  gainXP(s, 3 * (lev >= 2 ? levXpMul(s) : 1));
   return null;
 }
 
@@ -93,11 +93,11 @@ function settleSlice(s, p, sliceMargin, sliceQty, price, reason) {
   const dir = p.side === 'long' ? 1 : -1;
   const value = Math.max(0, sliceMargin + dir * sliceQty * (price - p.entry));
   const free = reason === 'liquidated' || reason === 'rescued' || reason === 'rugsurf';
-  const fee = free ? 0 : sliceQty * price * feeRate(s);
+  const fee = free ? 0 : sliceQty * price * feeRate(s, p.side);
   let payout = reason === 'liquidated' ? 0 : (reason === 'rescued' || reason === 'rugsurf') ? sliceMargin * 0.5 : Math.max(0, value - fee);
   let pnl = payout - sliceMargin;
   if (pnl > 0 && reason !== 'rescued' && reason !== 'rugsurf') {
-    let mult = 0.08 * boon(s, 'carry') - (modifier(s).profitTax || 0);
+    let mult = 0.08 * boon(s, 'carry') - (modifier(s).profitTax || 0) - (p.side === 'long' ? longProfitTax(s) : 0);
     if (boon(s, 'vulture') && (p.side === 'short' || s.mood?.name === 'panic')) mult += 0.2 * boon(s, 'vulture');
     if (boon(s, 'rugsurfer') && p.side === 'short' && p.rugged) mult += 0.5;
     if (boon(s, 'bloodmoney') && s.strikes > 0) mult += 0.15 * s.strikes * boon(s, 'bloodmoney');
@@ -130,25 +130,26 @@ export function closePosition(s, id, reason = 'manual') {
   s.positions.splice(i, 1);
   const { payout, pnl } = settleSlice(s, p, p.margin, p.qty, price, reason);
 
+  const xpMul = p.lev >= 2 ? levXpMul(s) : 1;
   if (reason === 'liquidated') {
     s.stats.liquidations++;
     s.stats.losses++;
-    gainXP(s, 10); // pain is a great teacher
+    gainXP(s, 10 * xpMul); // pain is a great teacher
     toast(`💥 LIQUIDATED: ${p.sym} ${p.lev}x ${p.side}. ${fmtMoney(-p.margin)}`, 'bad');
     bus.emit('shake');
   } else if (reason === 'rescued') {
     s.stats.liquidations++;
     s.stats.losses++;
-    gainXP(s, 10);
+    gainXP(s, 10 * xpMul);
     toast(`🩹 Second Wind! ${p.sym} would have liquidated. You kept ${fmtMoney(payout)}.`, 'warn');
   } else if (reason === 'rugsurf') {
     s.stats.losses++;
-    gainXP(s, 12);
+    gainXP(s, 12 * xpMul);
     toast(`🏄 Rug Surfer! Bailed out of ${p.sym} rug pull with ${fmtMoney(payout)}.`, 'warn');
   } else if (pnl >= 0) {
     s.stats.wins++;
     s.stats.biggestWin = Math.max(s.stats.biggestWin, pnl);
-    gainXP(s, profitXP(s, pnl));
+    gainXP(s, profitXP(s, pnl) * xpMul);
     const msg = reason === 'tp'
       ? `🎯 Take-profit hit on $${p.sym}: ${fmtMoney(pnl, { sign: true })}`
       : reason === 'sl'
@@ -158,7 +159,7 @@ export function closePosition(s, id, reason = 'manual') {
     if (pnl > p.margin) bus.emit('bigWin');
   } else {
     s.stats.losses++;
-    gainXP(s, 1);
+    gainXP(s, 1 * xpMul);
     const msg = reason === 'tp'
       ? `🎯 Take-profit hit on $${p.sym}: ${fmtMoney(pnl, { sign: true })}`
       : reason === 'sl'
@@ -184,12 +185,13 @@ export function partialClosePosition(s, id, fraction = 0.5) {
   p.qty -= sliceQty;
   if (p.peak != null) p.peak *= 1 - fraction;
   const { pnl } = settleSlice(s, p, sliceMargin, sliceQty, price, 'manual');
+  const xpMul = p.lev >= 2 ? levXpMul(s) : 1;
   if (pnl >= 0) {
     s.stats.biggestWin = Math.max(s.stats.biggestWin, pnl);
-    gainXP(s, profitXP(s, pnl));
+    gainXP(s, profitXP(s, pnl) * xpMul);
     if (pnl > sliceMargin) bus.emit('bigWin');
   } else {
-    gainXP(s, 1);
+    gainXP(s, 1 * xpMul);
   }
   toast(`✂️ Closed ${Math.round(fraction * 100)}% of $${p.sym}: ${fmtMoney(pnl, { sign: true })}`, pnl >= 0 ? 'good' : 'bad');
   return null;
@@ -204,7 +206,7 @@ export function flipPosition(s, id) {
     if (!canShort(s)) return 'Short selling is locked';
   }
   const price = asset(s, p.sym).price;
-  const estProceeds = Math.max(0, Math.max(0, posValue(p, price)) - p.qty * price * feeRate(s));
+  const estProceeds = Math.max(0, Math.max(0, posValue(p, price)) - p.qty * price * feeRate(s, p.side));
   if (!(estProceeds > 0)) return 'Not enough proceeds to flip';
 
   const res = closePosition(s, p.id, 'manual');
@@ -214,7 +216,7 @@ export function flipPosition(s, id) {
 
   const opts = leverageOptions(s);
   const newLev = opts.filter(l => l <= p.lev).pop() ?? opts[0];
-  const newMargin = budget / (1 + newLev * effectiveOpenFeeRate(s));
+  const newMargin = budget / (1 + newLev * effectiveOpenFeeRate(s, newSide));
   return openPosition(s, p.sym, newSide, newMargin, newLev);
 }
 

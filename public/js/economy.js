@@ -3,7 +3,7 @@ import { ACTS, PAWNABLES, VOICES } from './data.js';
 import { act, addAssetsForAct, day, dueRemaining, netWorth, scale, skill } from './state.js';
 import { gainXP } from './progression.js';
 import { shill as doShill, pushNews } from './market.js';
-import { boon, dueMul, idleCashFee, interestMul, weekDays } from './fx.js';
+import { boon, dueMul, highRollerWinMul, houseSpinMul, idleCashFee, interestMul, shillXpBonus, weekDays } from './fx.js';
 import { endBoss, maybeStartBoss } from './boss.js';
 import { queueBoon } from './boons.js';
 import { bus, toast, fmtMoney, pchance, ppick } from './util.js';
@@ -175,7 +175,9 @@ export function shill(s, sym) {
   if (shillsLeft(s) <= 0) return;
   s.daily.shill++;
   const ok = doShill(s, sym);
-  toast(ok ? `📣 Shill campaign for $${sym} is working!` : `📣 Shill campaign for $${sym} BACKFIRED`, ok ? 'good' : 'bad');
+  const xp = shillXpBonus(s);
+  if (xp > 0) gainXP(s, xp);
+  toast((ok ? `📣 Shill campaign for $${sym} is working!` : `📣 Shill campaign for $${sym} BACKFIRED`) + (xp > 0 ? ` (+${xp} XP)` : ''), ok ? 'good' : 'bad');
 }
 
 // ---------- casino ----------
@@ -186,7 +188,7 @@ const HOUSE_SPIN_BASE = [0, 50, 100, 180];
 const luckIdx = s => Math.min(LUCK_XP.length - 1, skill(s, 'luck'));
 
 export const PAIR_PAY = s => 1.5 + 0.03 * skill(s, 'luck'); // luck trims the house edge; RTP stays under 100%
-export const houseSpinStake = s => HOUSE_SPIN_BASE[skill(s, 'luck')] * scale(s);
+export const houseSpinStake = s => Math.round(HOUSE_SPIN_BASE[skill(s, 'luck')] * scale(s) * houseSpinMul(s));
 export const canHouseSpin = s => skill(s, 'luck') > 0 && !s.daily.houseSpin;
 export const strikeJackpotMin = s => 100 * scale(s);
 export const casinoMinStake = s => 25 * scale(s);
@@ -209,7 +211,8 @@ function grantCasinoXP(s, baseXp, stake) {
 function onCasinoWager(s, stake, net) {
   const minStake = casinoMinStake(s);
   if (boon(s, 'highroller') && stake >= minStake) {
-    s.casinoBoost = Math.min(0.5, (s.casinoBoost || 0) + 0.05 * (stake / (1000 * scale(s))));
+    const chargeMul = net > 0 ? highRollerWinMul(s) : 1;
+    s.casinoBoost = Math.min(0.5, (s.casinoBoost || 0) + 0.05 * (stake / (1000 * scale(s))) * chargeMul);
   }
   let xp = 0;
   if (net < 0 && boon(s, 'taxwriteoff') > 0) {

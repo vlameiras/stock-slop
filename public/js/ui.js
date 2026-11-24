@@ -1,9 +1,9 @@
 import { G } from './ctx.js';
-import { ACTS, BOONS, BOSSES, MODIFIERS, PAWNABLES, PERKS, SECTOR_NAMES, SKILLS, SOURCES, TICKS_PER_DAY } from './data.js';
+import { ACTS, ARCHETYPES, BOONS, BOSSES, MODIFIERS, PAWNABLES, PERKS, SECTOR_NAMES, SKILLS, SOURCES, TICKS_PER_DAY } from './data.js';
 import {
-  act, asset, day, dayProgress, daysUntilDeadline, dueRemaining, modifierForSeed, netWorth, posValue, scale, skill,
+  act, archetypeForSeed, asset, day, dayProgress, daysUntilDeadline, dueRemaining, modifierForSeed, netWorth, posValue, scale, skill,
 } from './state.js';
-import { confLabel, MOODS, sourceRecord, visibleWhispers } from './market.js';
+import { confLabel, MOODS, sourceAccuracy, sourceRecord, visibleWhispers } from './market.js';
 import {
   bailFloor, canShort, closeAll, closePosition, feeRate, flipPosition, leverageOptions, liquidationPrice, lossAllowed, maxMargin, openFee,
   openPosition, partialClosePosition, shortBanned, tpSlPrices, trailingStopPrice,
@@ -11,7 +11,7 @@ import {
 import {
   canHouseSpin, coinFlip, extendDeadline, houseSpinStake, idleLine, interestRate, pawn, payDebt, paydayAmount, paydayLoan, PAIR_PAY, REELS, shill, shillCap, shillsLeft, spinSlots, strikeJackpotMin,
 } from './economy.js';
-import { actPassive, boon, bossDef, modifier, weekDays } from './fx.js';
+import { actPassive, archetype, boon, bossDef, hasSourceIntel, longProfitTax, modifier, weekDays } from './fx.js';
 import { bossStepDays } from './boss.js';
 import { currentOffer, skipBoon, takeBoon } from './boons.js';
 import { dailyDate, dailyResult, dailySeed, fetchBoard, submitScore } from './daily.js';
@@ -297,12 +297,14 @@ function renderTop(s) {
 
 let chipsKey = '';
 function renderChips(s) {
+  const ar = archetype(s);
   const m = modifier(s);
   const boss = bossDef(s);
   const owned = BOONS.filter(b => boon(s, b.id) > 0);
   const total = owned.reduce((n, b) => n + boon(s, b.id), 0);
   const html = [
     s.dailyRun ? `<button class="chip-daily" data-modal="build" title="Daily run ${esc(s.dailyRun)}">📅 DAILY</button>` : '',
+    ar?.id ? `<button class="chip-arch" data-modal="build" title="${esc(`${ar.name} — ${ar.startDesc} (+ ${ar.perkDesc} / − ${ar.flawDesc})`)}">${ar.icon} ${esc(ar.name.replace(/^The /, ''))}</button>` : '',
     m.id ? `<button class="chip-mod" data-modal="build" title="${esc(m.desc)}">${m.icon} ${esc(m.name)}</button>` : '',
     boss ? `<button class="chip-boss" data-modal="build" title="${esc(boss.blurb)}">⚠ BOSS: ${esc(boss.name)}</button>` : '',
     total ? `<button class="chip-boons" data-modal="build" title="Your boons">${owned.slice(0, 6).map(b => `<span class="ic">${b.icon}</span>`).join('')}${owned.length > 6 ? '…' : ''} ×${total}</button>` : '',
@@ -396,14 +398,21 @@ function renderTrade() {
 
   const amt = Number($('#amount').value) || 0;
   const a = asset(s, s.selected);
-  const fee = openFee(s, amt, G.lev);
+  const fee = openFee(s, amt, G.lev, 'long');
+  const sFee = openFee(s, amt, G.lev, 'short');
+  const shortDiff = Math.abs(sFee - fee) > 1e-9 || Math.abs(feeRate(s, 'short') - feeRate(s, 'long')) > 1e-9;
   const eps = Math.max(1e-6, s.cash * 1e-12);
-  const tooMuch = amt + fee > s.cash + eps;
-  const valid = amt > 0 && !tooMuch;
-  let info = `Cash ${fmtMoney(s.cash)} · Fee ${(feeRate(s) * 100).toFixed(1)}%`;
+  const tooMuch = amt + Math.min(fee, sFee) > s.cash + eps;
+  const canLong = amt > 0 && amt + fee <= s.cash + eps;
+  const canDoShort = amt > 0 && amt + sFee <= s.cash + eps;
+  const fmtRate = r => `${+((r * 100).toFixed(2))}%`;
+  const tax = longProfitTax(s);
+  let info = `Cash ${fmtMoney(s.cash)} · Fee ${fmtRate(feeRate(s, 'long'))}`;
+  if (shortDiff) info += ` (short ${fmtRate(feeRate(s, 'short'))})`;
+  if (tax > 0) info += ` · Long profit -${Math.round(tax * 100)}%`;
   if (s.casinoBoost > 0) info += ` · <span class="gold">🎲 +${Math.round(s.casinoBoost * 100)}% next win</span>`;
   if (amt > 0) {
-    info = `Exposure ${fmtMoney(amt * G.lev)} · Fee ${fmtMoney(fee)}`;
+    info = `Exposure ${fmtMoney(amt * G.lev)} · Fee ${fmtMoney(fee)}${shortDiff ? ` (short ${fmtMoney(sFee)})` : ''}`;
     if (G.lev > 1) {
       const allowed = lossAllowed(s);
       info += ` · Liq ≈ long ${fmtPrice(a.price * (1 - allowed / G.lev))} / short ${fmtPrice(a.price * (1 + allowed / G.lev))}`;
@@ -418,13 +427,13 @@ function renderTrade() {
       const sSl = tpSlPrices(a.price, 'short', G.lev, 0, slPct).slPrice;
       info += ` · SL L ${lSl ? fmtPrice(lSl) : '—'} / S ${fmtPrice(sSl)}`;
     }
-    if (tooMuch) info = `<span class="down">Not enough cash (max ${fmtMoney(maxMargin(s, G.lev))})</span>`;
+    if (tooMuch) info = `<span class="down">Not enough cash (max ${fmtMoney(maxMargin(s, G.lev, 'long'))})</span>`;
   }
   $('#trade-info').innerHTML = info;
-  $('#btn-long').disabled = !valid;
+  $('#btn-long').disabled = !canLong;
   const mayShort = canShort(s) && !shortBanned(s);
   const shortBtn = $('#btn-short');
-  shortBtn.disabled = !valid || !mayShort;
+  shortBtn.disabled = !canDoShort || !mayShort;
   shortBtn.textContent = shortBanned(s) ? '🚫 BANNED' : canShort(s) ? '▼ SHORT' : '🔒 SHORT';
   shortBtn.title = shortBanned(s) ? 'Short selling is banned this boss week' : canShort(s) ? 'Open Short (S)' : 'Unlock Short Selling in the skill tree';
   const shillBtn = $('#btn-shill');
@@ -473,7 +482,7 @@ function renderPositions(s) {
     if (ordEl.innerHTML !== ordHtml) ordEl.innerHTML = ordHtml;
     const flipBtn = row.querySelector('button[data-flip]');
     const toShort = p.side === 'long';
-    const estProceeds = Math.max(0, v - p.qty * price * feeRate(s));
+    const estProceeds = Math.max(0, v - p.qty * price * feeRate(s, p.side));
     let flipErr = '';
     if (toShort && shortBanned(s)) flipErr = 'Short selling is banned this boss week';
     else if (toShort && !canShort(s)) flipErr = 'Unlock Short Selling in the skill tree';
@@ -493,7 +502,7 @@ function renderWhispers(s) {
     ? ws.map(e => {
       const secs = (((e.fireAt - s.t) * 400) / Math.max(1, G.speed) / 1000).toFixed(0);
       const insider = skill(s, 'insider');
-      const tag = insider >= 3 ? ` (${Math.round(e.conf * 100)}% sure)` : insider >= 2 ? ` [${confLabel(e.conf)}]` : '';
+      const tag = insider >= 3 ? ` (${Math.round(e.conf * 100)}% sure)` : (insider >= 2 || hasSourceIntel(s)) ? ` [${confLabel(e.conf)}]` : '';
       return `<div class="whisper ${e.type === 'rug' ? 'rug' : ''}${e.sym ? ' clickable' : ''}"${e.sym ? ` data-sym="${e.sym}" title="Click to trade $${e.sym}"` : ''}><b>in ~${secs}s:</b> ${esc(e.text)}<span class="conf">${tag}</span><div class="who">${sourceLabel(s, e.src)}${e.sym ? ` · <span class="sym-jump">$${e.sym} ↗</span>` : ''}</div></div>`;
     }).join('')
     : '<div class="empty">Your sources are quiet…</div>';
@@ -512,13 +521,15 @@ function renderNews(s) {
     </div>`).join('') || '<div class="empty">Waiting for something stupid to happen…</div>';
 }
 
-// "🧐 Dr. Penelope Quant (4✓ 1✗)": who said it, and how often they've been right so far this run.
+// "🧐 Dr. Penelope Quant ~88% (4✓ 1✗)": who said it, accuracy when unlocked, and how often they've been right this run.
 function sourceLabel(s, id) {
   const src = SOURCES[id];
   if (!src) return '';
   const { right, wrong } = sourceRecord(s, id);
   const rec = id !== 'boss' && right + wrong ? ` (${right}✓ ${wrong}✗)` : '';
-  return `${src.icon} ${esc(src.name)}${rec}`;
+  const acc = sourceAccuracy(s, id);
+  const accTag = acc !== null ? ` ~${Math.round(acc * 100)}%` : '';
+  return `${src.icon} ${esc(src.name)}${accTag}${rec}`;
 }
 
 function renderTape(s) {
@@ -607,10 +618,30 @@ const pips = (rank, max) => '●'.repeat(rank) + '○'.repeat(max - rank);
 const MODALS = {
   intro(s) {
     const a = act(s);
+    const picker = !s.dailyRun && s.t === 0 ? `
+      <h3>Choose your trader archetype</h3>
+      <div class="arch-grid">
+        ${ARCHETYPES.map(ar => {
+          const active = ar.id === s.archetype;
+          return `<button class="arch-card${active ? ' on' : ''}" data-act="archetype" data-id="${ar.id}" aria-pressed="${active}">
+            <div class="arch-head"><span class="ic">${ar.icon}</span><span class="nm">${esc(ar.name)}</span></div>
+            <div class="arch-kit">${esc(ar.startDesc)}</div>
+            <div class="arch-perk up">+ ${esc(ar.perkDesc)}</div>
+            <div class="arch-flaw down">− ${esc(ar.flawDesc)}</div>
+          </button>`;
+        }).join('')}
+      </div>` : '';
     return `
       <div class="shark-head"><div class="shark-face">${a.face}</div>
       <div><h1>${esc(a.title)}</h1><p class="lead">${esc(a.intro)}</p></div></div>
+      ${picker}
       ${runBanner(s)}
+      <div class="kv intro-kv">
+        <div><label>Starting cash</label><b class="up">${fmtMoney(s.cash)}</b></div>
+        <div><label>Starting debt</label><b class="down">${fmtMoney(s.debt)}</b></div>
+        <div><label>Weekly due (${weekDays(s)}d)</label><b class="gold">${fmtMoney(s.weeklyDue)}</b></div>
+        <div><label>Max strikes</label><b>${s.maxStrikes} ☠</b></div>
+      </div>
       <p>Every <b>${weekDays(s)} days</b> you owe a payment of <b class="gold">${fmtMoney(s.weeklyDue)}</b>. Interest grows the debt <b>daily</b>.
       Miss a payment and you get a strike (☠). <b>${s.maxStrikes} strikes</b> and it's over.</p>
       <p>Pay off the whole debt to reach the next act. Trade, level up, buy skills, and maybe sell an organ.</p>
@@ -645,7 +676,7 @@ const MODALS = {
       The intro shows what is coming. Make the payment that week to beat it.</p>
       <p>Rumors come from <b>named sources</b>. Each has a track record this run (✓ right / ✗ wrong). Some are reliable. Some are Chad.</p>
       <h3>Daily run</h3>
-      <p>Everybody gets the same seed each day (UTC): same market, modifier, boss targets and boon offers. Legacy perks are disabled so everyone starts on equal footing. One attempt per day. Your score is your <b>peak net worth</b>, ranked on the daily leaderboard.</p>
+      <p>Everybody gets the same seed each day (UTC): same market, archetype, modifier, boss targets and boon offers. Legacy perks are disabled so everyone starts on equal footing. One attempt per day. Your score is your <b>peak net worth</b>, ranked on the daily leaderboard.</p>
       <h3>Active trading &amp; controls</h3>
       <p>Use <b>TP / SL</b> presets before opening a position to set automatic Take-Profit and Stop-Loss levels (shown on the chart alongside Entry, Liq/Bail, and any armed Trailing Stop).
       On open positions, click <b>½</b> to close 50% and lock in partial gains, or <b>⇄</b> to close and immediately flip to the opposite side at legal leverage.</p>
@@ -803,6 +834,7 @@ const MODALS = {
   },
 
   build(s) {
+    const ar = archetype(s);
     const m = modifier(s);
     const passive = actPassive(s);
     const boss = bossDef(s);
@@ -810,6 +842,7 @@ const MODALS = {
     return `
       <h1>🎒 This run</h1>
       ${s.dailyRun ? `<div class="modal-tag">📅 DAILY ${esc(s.dailyRun)}</div>` : ''}
+      ${archBox(ar)}
       ${passive.name ? `<div class="passive-box"><b>${act(s).face} Act ${s.actIdx + 1} Rule · ${esc(passive.name)}</b><div class="muted">${esc(passive.desc)}</div></div>` : ''}
       ${m.id ? `<div class="modbox"><b>${m.icon} ${esc(m.name)}</b><div class="muted">${esc(m.desc)}</div></div>` : ''}
       ${boss ? `<div class="boss-banner"><b>⚠ BOSS WEEK: ${esc(boss.name)}</b><div>${esc(boss.blurb)}</div></div>` : ''}
@@ -819,8 +852,10 @@ const MODALS = {
       <h3>Who to trust</h3>
       ${Object.entries(SOURCES).filter(([id]) => id !== 'boss').map(([id, src]) => {
         const r = sourceRecord(s, id);
+        const acc = sourceAccuracy(s, id);
+        const accBadge = acc !== null ? `<span class="gold">~${Math.round(acc * 100)}% acc</span> · ` : '';
         return `<div class="src-row"><span>${src.icon}</span><div><b>${esc(src.name)}</b><small>${esc(src.bio)}</small></div>
-          <span class="rec"><span class="up">${r.right}✓</span> <span class="down">${r.wrong}✗</span></span></div>`;
+          <span class="rec">${accBadge}<span class="up">${r.right}✓</span> <span class="down">${r.wrong}✗</span></span></div>`;
       }).join('')}
       <div class="row" style="margin-top:14px"><button class="btn primary" data-act="close">Close</button></div>`;
   },
@@ -828,13 +863,15 @@ const MODALS = {
   daily(s, d) {
     const date = dailyDate();
     const rec = G.meta.dailies[date];
-    const m = MODIFIERS.find(x => x.id === modifierForSeed(dailySeed(date)));
+    const seed = dailySeed(date);
+    const ar = ARCHETYPES.find(x => x.id === archetypeForSeed(seed));
+    const m = MODIFIERS.find(x => x.id === modifierForSeed(seed));
     const busy = !s.over && s.t > 0 && !(s.dailyRun === date);
     let status;
     if (!rec) {
       status = busy
         ? '<p class="muted">You have a run in progress. Finish it or abandon it (👑 Legacy) before starting the Daily.</p>'
-        : `<p>One attempt per day. Same seed for everyone: same market, same modifier, same boss targets, same boon offers. <b>Legacy perks are disabled</b> so everyone starts on equal footing. Your score is your <b>peak net worth</b>.</p>
+        : `<p>One attempt per day. Same seed for everyone: same market, same archetype, same modifier, same boss targets, same boon offers. <b>Legacy perks are disabled</b> so everyone starts on equal footing. Your score is your <b>peak net worth</b>.</p>
            <div class="row"><button class="btn primary" data-act="daily-start">START TODAY'S RUN</button></div>`;
     } else if (rec.status === 'active') {
       status = s.dailyRun === date && !s.over
@@ -846,6 +883,7 @@ const MODALS = {
     return `
       <h1>📅 Daily Run</h1>
       <p class="muted">${esc(date)} (UTC) · resets in ${hoursToReset()}h</p>
+      ${archBox(ar, "Today's archetype")}
       ${m ? `<div class="modbox"><b>Today's modifier: ${m.icon} ${esc(m.name)}</b><div class="muted">${esc(m.desc)}</div></div>` : ''}
       ${status}
       ${rec?.status === 'done' ? '' : `<h3>Today's leaderboard</h3>${boardHtml(d)}`}`;
@@ -926,7 +964,9 @@ const MODALS = {
 
 function statsBlock(s) {
   const st = s.stats;
+  const ar = archetype(s);
   return `<div class="stats">
+    <div class="wide"><label>Archetype</label><b>${ar?.id ? `${ar.icon} ${esc(ar.name)}` : '—'}</b></div>
     <div><label>Days survived</label><b>${day(s)}</b></div>
     <div><label>Acts cleared</label><b>${st.actsCleared}</b></div>
     <div><label>Level</label><b>${s.level}</b></div>
@@ -948,10 +988,20 @@ function hoursToReset() {
   return Math.max(1, Math.ceil((Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) - d.getTime()) / 3_600_000));
 }
 
-// Banner at the top of a run's intro: the modifier it rolled, and whether it's the Daily.
+function archBox(ar, label = '') {
+  if (!ar?.id) return '';
+  return `<div class="arch-box">
+    <div class="arch-box-head"><b>${label ? `${label}: ` : ''}${ar.icon} ${esc(ar.name)}</b> <span class="muted">${esc(ar.tagline)} · ${esc(ar.startDesc)}</span></div>
+    <div class="arch-box-fx"><span class="up">+ ${esc(ar.perkDesc)}</span> · <span class="down">− ${esc(ar.flawDesc)}</span></div>
+  </div>`;
+}
+
+// Banner at the top of a run's intro: the archetype (if locked), the modifier it rolled, and whether it's the Daily.
 function runBanner(s) {
   const m = modifier(s);
+  const ar = archetype(s);
   return `${s.dailyRun ? `<div class="modal-tag">📅 DAILY RUN ${esc(s.dailyRun)}</div>` : ''}
+    ${(s.dailyRun || s.t > 0) ? archBox(ar, 'Archetype') : ''}
     ${m.id ? `<div class="modbox"><b>This run: ${m.icon} ${esc(m.name)}</b><div class="muted">${esc(m.desc)}</div></div>` : ''}
     ${!s.dailyRun && !m.id && s.t === 0 ? '<p class="muted">Plain run: no modifier.</p>' : ''}`;
 }
@@ -1013,6 +1063,7 @@ function onModalClick(e) {
     case 'boon-skip': skipBoon(s); closeModal(); return;
     case 'daily-start': hooks.startDaily(); return;
     case 'toggle-mods': hooks.setModifiers(b.dataset.on === '1'); return;
+    case 'archetype': hooks.setArchetype(b.dataset.id); break;
     case 'daily-submit': return submitDaily(b);
     case 'retire': hooks.endRun('You retired as a legend of degenerate finance.'); return;
     case 'abandon':

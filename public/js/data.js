@@ -292,6 +292,78 @@ export const MODIFIERS = [
 ];
 
 // =====================================================================
+// Trader Archetypes: chosen on the intro screen before Tick 1 (Daily picks one deterministically from the seed).
+// =====================================================================
+export const ARCHETYPES = [
+  {
+    id: 'degen',
+    icon: '🎰',
+    name: 'The Retail Degen',
+    tagline: 'High-Leverage Starter',
+    startDesc: 'Leverage I (2x) + 1 Second Wind charge',
+    perkDesc: '+15% XP from leveraged trades (2x+)',
+    flawDesc: '+15% trading fees',
+    startSkills: { leverage: 1 },
+    startBoons: { secondwind: 1 },
+    levXpMul: 1.15,
+    feeMul: 1.15,
+  },
+  {
+    id: 'bear',
+    icon: '🐻',
+    name: 'The Permabear',
+    tagline: 'Short-Seller / Crash Profiteer',
+    startDesc: 'Short Selling + Crisis Profiteer (×1)',
+    perkDesc: 'Shorts cost 25% less in fees',
+    flawDesc: 'Long profits taxed 15%',
+    startSkills: { short: 1 },
+    startBoons: { vulture: 1 },
+    shortFeeMul: 0.75,
+    longProfitTax: 0.15,
+  },
+  {
+    id: 'whistleblower',
+    icon: '🕵️',
+    name: 'The Whistleblower',
+    tagline: 'Intel & Rumor Specialist',
+    startDesc: 'Chart Astrology + Insider Whispers I',
+    perkDesc: 'Rumor lead +2s & source reliability unlocked',
+    flawDesc: '25% less starting cash',
+    startSkills: { chartist: 1, insider: 1 },
+    rumorLead: 5,
+    sourceIntel: true,
+    cashMul: 0.75,
+  },
+  {
+    id: 'influencer',
+    icon: '📣',
+    name: 'The Finfluencer',
+    tagline: 'Market Manipulator / Hustler',
+    startDesc: 'Side Hustle I + Shill Army I',
+    perkDesc: 'Shill campaigns grant +10 XP & +25% momentum',
+    flawDesc: '-1 max strike (min 2)',
+    startSkills: { sidehustle: 1, shill: 1 },
+    shillXp: 10,
+    shillMomMul: 1.25,
+    strikeAdj: -1,
+  },
+  {
+    id: 'pitboss',
+    icon: '🎲',
+    name: 'The Pit Boss',
+    tagline: 'Casino + High Roller Gambler',
+    startDesc: "Lucky Socks I + Comp'd High Roller (×1)",
+    perkDesc: '+50% free House Spin & 2× High Roller charge on casino wins',
+    flawDesc: '+10% weekly debt payments',
+    startSkills: { luck: 1 },
+    startBoons: { highroller: 1 },
+    houseSpinMul: 1.5,
+    highRollerWinMul: 2,
+    dueMul: 1.1,
+  },
+];
+
+// =====================================================================
 // Boss weeks: once per act, when you get close to the end, the creditor makes a scripted move.
 // `fx` applies for the week: interestMul, feeMul, volMul, levCap, shortBan.
 // `script` entries fire `day` days after the week starts. `target`: stock | crypto | meme | any | prev (same asset as the last one).
