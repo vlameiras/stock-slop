@@ -1,5 +1,5 @@
 import { G } from './ctx.js';
-import { ACTS, BOONS, BOSSES, MODIFIERS, PAWNABLES, PERKS, SECTOR_NAMES, SKILLS, SOURCES } from './data.js';
+import { ACTS, BOONS, BOSSES, MODIFIERS, PAWNABLES, PERKS, SECTOR_NAMES, SKILLS, SOURCES, TICKS_PER_DAY } from './data.js';
 import {
   act, asset, day, dayProgress, daysUntilDeadline, dueRemaining, modifierForSeed, netWorth, posValue, scale, skill,
 } from './state.js';
@@ -12,6 +12,7 @@ import {
   canHouseSpin, coinFlip, extendDeadline, houseSpinStake, idleLine, interestRate, pawn, payDebt, paydayAmount, paydayLoan, PAIR_PAY, REELS, shill, shillCap, shillsLeft, spinSlots, strikeJackpotMin,
 } from './economy.js';
 import { actPassive, boon, bossDef, modifier, weekDays } from './fx.js';
+import { bossStepDays } from './boss.js';
 import { currentOffer, skipBoon, takeBoon } from './boons.js';
 import { dailyDate, dailyResult, dailySeed, fetchBoard, submitScore } from './daily.js';
 import { isMuted, play, setMuted } from './audio.js';
@@ -148,6 +149,8 @@ function trade(side) {
 }
 
 export function resetUI() {
+  clearCasinoTimers();
+  abandonArmed = false;
   marketKey = positionsKey = newsKey = '';
   lastTape = -99;
   newlyListed.clear();
@@ -289,7 +292,8 @@ function renderTrade() {
   const amt = Number($('#amount').value) || 0;
   const a = asset(s, s.selected);
   const fee = openFee(s, amt, G.lev);
-  const tooMuch = amt + fee > s.cash + 1e-6;
+  const eps = Math.max(1e-6, s.cash * 1e-12);
+  const tooMuch = amt + fee > s.cash + eps;
   const valid = amt > 0 && !tooMuch;
   let info = `Cash ${fmtMoney(s.cash)} · Fee ${(feeRate(s) * 100).toFixed(1)}%`;
   if (s.casinoBoost > 0) info += ` · <span class="gold">🎲 +${Math.round(s.casinoBoost * 100)}% next win</span>`;
@@ -366,7 +370,7 @@ function renderNews(s) {
   newsKey = key;
   $('#news').innerHTML = s.news.slice(0, 14).map((n, i) => `
     <div class="news ${n.tone}${fresh && i === 0 ? ' fresh' : ''}${n.sym ? ' clickable' : ''}"${n.sym ? ` data-sym="${n.sym}" title="Click to view $${n.sym}"` : ''}>
-      <div class="when">Day ${Math.floor(n.t / 60) + 1}${n.sym ? ' · $' + n.sym : ''}${n.src ? ` · <span class="who">${sourceLabel(s, n.src)}</span>` : ''}</div>
+      <div class="when">Day ${Math.floor(n.t / TICKS_PER_DAY) + 1}${n.sym ? ' · $' + n.sym : ''}${n.src ? ` · <span class="who">${sourceLabel(s, n.src)}</span>` : ''}</div>
       ${esc(n.text)}
     </div>`).join('') || '<div class="empty">Waiting for something stupid to happen…</div>';
 }
@@ -425,6 +429,8 @@ const NON_CLOSABLE = new Set(['gameOver', 'victory', 'boon']);
 const isClosable = () => !NON_CLOSABLE.has(G.modal) && !(G.modal === 'legacy' && G.s.over);
 
 export function openModal(name, data = null) {
+  clearCasinoTimers();
+  abandonArmed = false;
   G.modal = name;
   modalData = data;
   $('#modal-root').hidden = false;
@@ -443,6 +449,8 @@ async function loadBoard(date) {
 }
 
 export function closeModal() {
+  clearCasinoTimers();
+  abandonArmed = false;
   G.modal = null;
   modalData = null;
   $('#modal-root').hidden = true;
@@ -450,6 +458,7 @@ export function closeModal() {
 }
 
 function renderModal() {
+  abandonArmed = false;
   const fn = MODALS[G.modal];
   if (!fn) return;
   const closeBtn = isClosable() ? '<button class="x" data-act="close">✕</button>' : '';
@@ -623,6 +632,7 @@ const MODALS = {
   boss(s, d) {
     const def = d?.def || bossDef(s);
     if (!def) return '<h1>No boss</h1>';
+    const days = bossStepDays(s, def);
     const fx = def.fx || {};
     const rules = [
       fx.interestMul && `Interest ×${fx.interestMul}`, fx.feeMul && `Trading fees ×${fx.feeMul}`, fx.volMul && `Volatility ×${fx.volMul}`,
@@ -636,7 +646,7 @@ const MODALS = {
         <b>${esc(def.blurb)}</b>
         ${rules.length ? `<ul>${rules.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
         <h3 style="margin-top:12px">What is coming</h3>
-        <ul>${def.script.map(x => `<li><b>Day ${x.day}:</b> ${esc(x.hint)}</li>`).join('')}</ul>
+        <ul>${def.script.map((x, i) => `<li><b>Day ${days[i]}:</b> ${esc(x.hint)}</li>`).join('')}</ul>
       </div>
       <p>Make this week's payment (${fmtMoney(s.weeklyDue)}) to beat it. You get bonus XP and a better boon.</p>
       <div class="row"><button class="btn primary" data-act="close">Bring it on</button></div>`;
@@ -822,7 +832,15 @@ function dailyBlock(date, d) {
 
 // ---------------------------------------------------------------------
 let spinning = false;
+let spinTimer = null;
+let flipTimer = null;
 let abandonArmed = false;
+
+function clearCasinoTimers() {
+  if (spinTimer !== null) { clearInterval(spinTimer); spinTimer = null; }
+  if (flipTimer !== null) { clearTimeout(flipTimer); flipTimer = null; }
+  spinning = false;
+}
 
 function onModalClick(e) {
   const b = e.target.closest('[data-act]');
@@ -893,7 +911,7 @@ function currentStake() {
 }
 
 function doSpin({ free = false } = {}) {
-  if (spinning) return;
+  if (spinning || G.modal !== 'casino') return;
   const s = G.s;
   const stake = currentStake();
   const res = spinSlots(s, stake, { free });
@@ -903,13 +921,14 @@ function doSpin({ free = false } = {}) {
   reelsEl.classList.add('spinning');
   const cells = [...reelsEl.children];
   let n = 0;
-  const iv = setInterval(() => {
+  spinTimer = setInterval(() => {
+    if (G.modal !== 'casino') { clearCasinoTimers(); return; }
     n++;
     cells.forEach((c, i) => { c.textContent = n > 6 + i * 3 ? res.reels[i] : ppick(REELS); });
     if (n > 13) {
-      clearInterval(iv);
+      clearCasinoTimers();
       reelsEl.classList.remove('spinning');
-      spinning = false;
+      if (G.modal !== 'casino') return;
       const net = res.free ? res.payout : res.payout - res.stake;
       let msg;
       if (res.strikeCleared) msg = `<span class="gold">JACKPOT! +${fmtMoney(net)} · -1 STRIKE!</span>`;
@@ -925,7 +944,7 @@ function doSpin({ free = false } = {}) {
 }
 
 function doFlip(call) {
-  if (spinning) return;
+  if (spinning || G.modal !== 'casino') return;
   const s = G.s;
   const stake = currentStake();
   const res = coinFlip(s, stake, call);
@@ -933,10 +952,14 @@ function doFlip(call) {
   spinning = true;
   const coin = $('#coin');
   coin.classList.add('flipping');
-  setTimeout(() => {
+  flipTimer = setTimeout(() => {
+    flipTimer = null;
     spinning = false;
+    if (G.modal !== 'casino') return;
+    const reelsEl = $('#reels');
+    const reels = reelsEl ? [...reelsEl.children].map(c => c.textContent) : ['7️⃣', '7️⃣', '7️⃣'];
     const msg = res.win ? `<span class="up">${res.result.toUpperCase()}! +${fmtMoney(stake)}</span>` : `<span class="down">${res.result.toUpperCase()}. -${fmtMoney(stake)}</span>`;
-    openModal('casino', { stake: Math.min(stake * (res.win ? 2 : 1), s.cash), reels: [...$('#reels').children].map(c => c.textContent), coinMsg: msg });
+    openModal('casino', { stake: Math.min(stake * (res.win ? 2 : 1), s.cash), reels, coinMsg: msg });
     render();
   }, 600);
 }

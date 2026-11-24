@@ -26,7 +26,7 @@ export const idleLine = s => ppick(VOICES[s.actIdx].idle);
 export function onNewDay(s) {
   for (const a of s.assets) a.dayOpen = a.price;
   s.debt *= 1 + interestRate(s);
-  s.daily = { payday: 0, shill: 0, houseSpin: 0 };
+  s.daily = { payday: 0, shill: 0, houseSpin: 0, freeUsed: false, casinoXp: 0 };
 
   const cashFee = idleCashFee(s);
   if (cashFee > 0 && s.cash > 1 && !s.won) {
@@ -85,8 +85,11 @@ function resolveDeadline(s) {
     bus.emit('strike', { taken, penalty, threat: act(s).threat, line: say(s, 'strike') });
     if (s.strikes >= s.maxStrikes) return gameOver(s, `${act(s).creditor}'s patience has run out. So have your fingers.`);
   }
+  if (s.debt <= 0.01 && !s.won) {
+    if (!paid) endBoss(s, false);
+    return clearAct(s);
+  }
   endBoss(s, paid);
-  if (s.debt <= 0.01 && !s.won) return clearAct(s);
   if (paid) queueBoon(s, bossWeek ? 'boss' : 'week');
   startWeek(s);
 }
@@ -102,7 +105,8 @@ export function payDebt(s, amount) {
 
 function clearAct(s) {
   if (s.won) return;
-  if (s.boss) endBoss(s, true);
+  const wasBoss = !!s.boss;
+  if (wasBoss) endBoss(s, true);
   s.debt = 0;
   updatePeak(s); // the brief moment you are debt-free counts
   s.stats.actsCleared++;
@@ -120,6 +124,7 @@ function clearAct(s) {
   s.pawned = {}; // a new city, new things to pawn (don't think about it)
   s.weekInAct = 0; // startWeek counts the new act's first week
   addAssetsForAct(s);
+  if (wasBoss) queueBoon(s, 'boss');
   queueBoon(s, 'act');
   startWeek(s);
   pushNews(s, `${prev.creditor} has been paid in full. ${next.creditor} enters the chat.`, 'good');
@@ -178,26 +183,46 @@ export const REELS = ['🍒', '🍋', '💎', '🚀', '💩', '7️⃣'];
 const TRIPLE_PAY = { '7️⃣': 40, '🚀': 15, '💎': 8, '🍒': 5, '🍋': 4, '💩': 0 };
 const LUCK_XP = [1, 1.5, 2, 3];
 const HOUSE_SPIN_BASE = [0, 50, 100, 180];
+const luckIdx = s => Math.min(LUCK_XP.length - 1, skill(s, 'luck'));
 
 export const PAIR_PAY = s => 1.5 + 0.03 * skill(s, 'luck'); // luck trims the house edge; RTP stays under 100%
 export const houseSpinStake = s => HOUSE_SPIN_BASE[skill(s, 'luck')] * scale(s);
 export const canHouseSpin = s => skill(s, 'luck') > 0 && !s.daily.houseSpin;
 export const strikeJackpotMin = s => 100 * scale(s);
+export const casinoMinStake = s => 25 * scale(s);
+export const casinoXpCap = s => Math.round(40 * LUCK_XP[luckIdx(s)]);
+
+function grantCasinoXP(s, baseXp, stake) {
+  const minStake = casinoMinStake(s);
+  if (!(stake >= minStake) || !(baseXp > 0)) return 0;
+  const mult = Math.min(1, stake / (100 * scale(s)));
+  const scaled = Math.round(baseXp * mult);
+  const cap = casinoXpCap(s);
+  const used = s.daily?.casinoXp || 0;
+  const xp = Math.min(scaled, Math.max(0, cap - used));
+  if (xp <= 0) return 0;
+  (s.daily ||= {}).casinoXp = used + xp;
+  gainXP(s, xp);
+  return xp;
+}
 
 function onCasinoWager(s, stake, net) {
-  if (boon(s, 'highroller') && stake > 0) {
+  const minStake = casinoMinStake(s);
+  if (boon(s, 'highroller') && stake >= minStake) {
     s.casinoBoost = Math.min(0.5, (s.casinoBoost || 0) + 0.05 * (stake / (1000 * scale(s))));
   }
+  let xp = 0;
   if (net < 0 && boon(s, 'taxwriteoff') > 0) {
     const stacks = boon(s, 'taxwriteoff');
     const loss = -net;
     const cut = Math.min(Math.max(0, s.debt - 1), loss * 0.05 * stacks);
     if (cut > 0) s.debt -= cut;
-    gainXP(s, Math.min(18, Math.max(2, Math.round((loss / act(s).debt) * 90 * stacks))));
+    xp = grantCasinoXP(s, Math.min(18, Math.max(2, Math.round((loss / act(s).debt) * 90 * stacks))), stake);
   }
+  return xp;
 }
 
-// Returns { reels, payout, mult, strikeCleared, free } and applies it to cash.
+// Returns { reels, payout, mult, strikeCleared, free, stake, xp } and applies it to cash.
 export function spinSlots(s, stake, { free = false } = {}) {
   if (free) {
     if (!canHouseSpin(s)) return null;
@@ -215,15 +240,16 @@ export function spinSlots(s, stake, { free = false } = {}) {
   s.cash += payout;
   const net = free ? payout : payout - stake;
   s.stats.casinoNet += net;
-  if (payout > (free ? 0 : stake)) gainXP(s, Math.round(5 * LUCK_XP[skill(s, 'luck')]));
-  if (!free) onCasinoWager(s, stake, net);
+  let xp = 0;
+  if (payout > (free ? 0 : stake)) xp = grantCasinoXP(s, 5 * LUCK_XP[luckIdx(s)], stake);
+  if (!free) xp += onCasinoWager(s, stake, net);
   let strikeCleared = false;
   if (!free && mult >= 15 && stake >= strikeJackpotMin(s) && s.strikes > 0) {
     s.strikes--;
     strikeCleared = true;
     toast(`🎰 JACKPOT! The casino boss called ${act(s).creditor} and erased 1 strike.`, 'level');
   }
-  return { reels, payout, mult, strikeCleared, free, stake };
+  return { reels, payout, mult, strikeCleared, free, stake, xp };
 }
 
 export function coinFlip(s, stake, call) {
@@ -234,9 +260,10 @@ export function coinFlip(s, stake, call) {
   const delta = win ? stake : -stake;
   s.cash += delta;
   s.stats.casinoNet += delta;
-  if (win) gainXP(s, Math.round(3 * LUCK_XP[skill(s, 'luck')]));
-  onCasinoWager(s, stake, delta);
-  return { win, result };
+  let xp = 0;
+  if (win) xp = grantCasinoXP(s, 3 * LUCK_XP[luckIdx(s)], stake);
+  xp += onCasinoWager(s, stake, delta);
+  return { win, result, xp };
 }
 
 export function updatePeak(s) {
