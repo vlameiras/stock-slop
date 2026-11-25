@@ -3,7 +3,7 @@ import { bus, toast } from './util.js';
 import { act } from './state.js';
 import { boon, modifier } from './fx.js';
 
-export const xpNeeded = level => Math.round(90 * Math.pow(level, 1.35));
+export const xpNeeded = level => Math.round(70 * Math.pow(level, 1.42));
 
 export function gainXP(s, amount) {
   if (amount <= 0) return;
@@ -17,8 +17,16 @@ export function gainXP(s, amount) {
   }
 }
 
+export function grantMilestone(s, id, xp, label) {
+  if (s.milestones?.[id]) return false;
+  (s.milestones ||= {})[id] = true;
+  gainXP(s, xp);
+  toast(`🏅 ${label} (+${xp} XP)`, 'level');
+  return true;
+}
+
 // XP for realized profit is relative to the current act so it stays meaningful as numbers grow.
-export const profitXP = (s, profit) => Math.max(0, (profit / act(s).debt) * 400);
+export const profitXP = (s, profit) => (profit > 0 ? 2 + (profit / act(s).debt) * 400 : 0);
 
 export function skillStatus(s, def) {
   const rank = s.skills[def.id] || 0;

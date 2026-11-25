@@ -5,11 +5,11 @@ import {
 } from './state.js';
 import { confLabel, MOODS, sourceAccuracy, sourceRecord, visibleWhispers } from './market.js';
 import {
-  bailFloor, canShort, closeAll, closePosition, diamondLockTicks, leverageOptions, liquidationPrice, lossAllowed, maxMargin, openFee, openPosition, shortBanned,
-  feeRate,
+  bailFloor, canShort, closeAll, closePosition, diamondLockTicks, feeRate, flipPosition, leverageOptions, liquidationPrice, lossAllowed, maxMargin, openFee,
+  openPosition, partialClosePosition, shortBanned, tpSlPrices, trailingStopPrice,
 } from './trading.js';
 import {
-  canHouseSpin, coinFlip, extendDeadline, houseSpinStake, idleLine, interestRate, pawn, payDebt, paydayAmount, paydayLoan, PAIR_PAY, REELS, shill, shillCap, shillsLeft, spinSlots, strikeJackpotMin,
+  canHouseSpin, coinFlip, dailyInterestSaved, extendDeadline, houseSpinStake, idleLine, interestRate, pawn, payDebt, paydayAmount, paydayLoan, PAIR_PAY, REELS, shill, shillCap, shillsLeft, spinSlots, strikeJackpotMin,
 } from './economy.js';
 import { actPassive, archetype, boon, bossDef, hasSourceIntel, longProfitTax, modifier, weekDays } from './fx.js';
 import { bossStepDays } from './boss.js';
@@ -28,6 +28,8 @@ let marketKey = '';
 let positionsKey = '';
 let newsKey = '';
 let lastTape = -99;
+let tpPct = 0;
+let slPct = 0;
 const newlyListed = new Set();
 
 // =====================================================================
@@ -60,15 +62,27 @@ export function initUI(h) {
   $('#pct').addEventListener('click', e => {
     const b = e.target.closest('button[data-pct]');
     if (!b) return;
-    const m = maxMargin(G.s, G.lev) * Number(b.dataset.pct);
-    $('#amount').value = (Math.floor(m * 100) / 100).toFixed(2);
-    renderTrade();
+    setMarginPct(Number(b.dataset.pct));
   });
 
   $('#leverage').addEventListener('click', e => {
     const b = e.target.closest('button[data-lev]');
     if (!b || b.disabled) return;
     G.lev = Number(b.dataset.lev);
+    renderTrade();
+  });
+
+  $('#tp').addEventListener('click', e => {
+    const b = e.target.closest('button[data-tp]');
+    if (!b) return;
+    tpPct = Number(b.dataset.tp);
+    renderTrade();
+  });
+
+  $('#sl').addEventListener('click', e => {
+    const b = e.target.closest('button[data-sl]');
+    if (!b) return;
+    slPct = Number(b.dataset.sl);
     renderTrade();
   });
 
@@ -79,6 +93,26 @@ export function initUI(h) {
   $('#btn-close-all').addEventListener('click', () => { closeAll(G.s); render(); });
 
   $('#positions').addEventListener('click', e => {
+    const half = e.target.closest('button[data-half]');
+    if (half) {
+      if (!half.disabled) {
+        const err = partialClosePosition(G.s, Number(half.dataset.half), 0.5);
+        if (typeof err === 'string') showToast(err, 'bad');
+        else if (!err) play('trade');
+        render();
+      }
+      return;
+    }
+    const flip = e.target.closest('button[data-flip]');
+    if (flip) {
+      if (!flip.disabled) {
+        const err = flipPosition(G.s, Number(flip.dataset.flip));
+        if (typeof err === 'string') showToast(err, 'bad');
+        else if (!err) play('trade');
+        render();
+      }
+      return;
+    }
     const b = e.target.closest('button[data-close]');
     if (b) { if (!b.disabled) { closePosition(G.s, Number(b.dataset.close)); render(); } return; }
     const row = e.target.closest('.pos[data-sym]');
@@ -101,18 +135,80 @@ export function initUI(h) {
   });
 
   $('#modal-root').addEventListener('click', onModalClick);
+  $('#modal-root').addEventListener('input', e => {
+    if (e.target.id !== 'pay-custom') return;
+    const hintEl = $('#shark-interest-hint');
+    if (!hintEl || !G.s) return;
+    const raw = Number(e.target.value);
+    const due = dueRemaining(G.s);
+    const amt = raw > 0 ? Math.min(raw, G.s.cash, G.s.debt) : (due > 0 ? due : Math.min(G.s.cash, G.s.debt));
+    hintEl.innerHTML = sharkInterestHint(G.s, amt);
+  });
   $('#modal-root').addEventListener('mousedown', e => {
     if (e.target.id === 'modal-root' && isClosable()) closeModal();
   });
 
   document.addEventListener('keydown', e => {
-    if (e.target.tagName === 'INPUT') {
-      if (e.key === 'Enter' && e.target.id === 'amount') trade('long');
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const target = e.target;
+    if (target.matches?.('input, textarea, select') || target.isContentEditable) {
+      if (target.id === 'amount' && e.key === 'Enter' && !G.modal && G.s && !G.s.over) {
+        e.preventDefault();
+        trade(e.shiftKey ? 'short' : 'long');
+      } else if (e.key === 'Escape') {
+        target.blur();
+      }
       return;
     }
-    if (e.key === 'Escape' && G.modal && isClosable()) closeModal();
-    else if (e.code === 'Space' && !G.modal) { e.preventDefault(); setSpeed(G.speed ? 0 : 1); }
-    else if (['1', '2', '4'].includes(e.key) && !G.modal) setSpeed(Number(e.key));
+    if (G.modal) {
+      if (e.key === 'Escape' && isClosable()) closeModal();
+      return;
+    }
+    if (!G.s || G.s.over) return;
+
+    const k = e.key.toLowerCase();
+    if (e.repeat && !['arrowup', 'arrowdown', '[', ']'].includes(k)) return;
+
+    if (e.code === 'Space') {
+      e.preventDefault();
+      setSpeed(G.speed ? 0 : 1);
+    } else if (['1', '2', '4'].includes(e.key)) {
+      setSpeed(Number(e.key));
+    } else if (e.key === 'ArrowUp' || e.key === '[' || e.key === 'ArrowDown' || e.key === ']') {
+      e.preventDefault();
+      const len = G.s.assets.length;
+      if (!len) return;
+      const idx = Math.max(0, G.s.assets.findIndex(a => a.sym === G.s.selected));
+      const step = (e.key === 'ArrowUp' || e.key === '[') ? -1 : 1;
+      G.s.selected = G.s.assets[(idx + step + len) % len].sym;
+      render();
+      $('#market-list .mrow.sel')?.scrollIntoView({ block: 'nearest' });
+    } else if (k === 'f') {
+      e.preventDefault();
+      const inp = $('#amount');
+      inp.focus();
+      inp.select();
+    } else if (k === 'q') setMarginPct(0.1);
+    else if (k === 'w') setMarginPct(0.25);
+    else if (k === 'e') setMarginPct(0.5);
+    else if (k === 'r') setMarginPct(1);
+    else if (k === 'a' || k === 'd') {
+      const opts = leverageOptions(G.s);
+      const idx = Math.max(0, opts.indexOf(G.lev));
+      const next = k === 'a' ? Math.max(0, idx - 1) : Math.min(opts.length - 1, idx + 1);
+      if (opts[next] !== G.lev) { G.lev = opts[next]; renderTrade(); }
+    } else if (k === 'b' || k === 'l') {
+      if (Number($('#amount').value) > 0) trade('long');
+    } else if (k === 's') {
+      if (Number($('#amount').value) > 0 && canShort(G.s) && !shortBanned(G.s)) trade('short');
+    } else if (k === 'x') {
+      if (e.shiftKey) {
+        if (G.s.positions.length) { closeAll(G.s); render(); }
+      } else {
+        const pos = G.s.positions.find(p => p.sym === G.s.selected);
+        if (pos) { closePosition(G.s, pos.id); render(); }
+      }
+    }
   });
 
   window.addEventListener('resize', () => render());
@@ -141,9 +237,16 @@ function setSpeed(n) {
   document.body.classList.toggle('paused', n === 0);
 }
 
+function setMarginPct(pct) {
+  if (!G.s) return;
+  const m = maxMargin(G.s, G.lev) * pct;
+  $('#amount').value = (Math.floor(m * 100) / 100).toFixed(2);
+  renderTrade();
+}
+
 function trade(side) {
   const amt = Number($('#amount').value);
-  const err = openPosition(G.s, G.s.selected, side, amt, G.lev);
+  const err = openPosition(G.s, G.s.selected, side, amt, G.lev, { tpPct, slPct });
   if (err) showToast(err, 'bad');
   else { $('#amount').value = ''; play('trade'); }
   render();
@@ -154,6 +257,8 @@ export function resetUI() {
   abandonArmed = false;
   marketKey = positionsKey = newsKey = '';
   lastTape = -99;
+  tpPct = 0;
+  slPct = 0;
   newlyListed.clear();
   G.lev = 1;
   $('#amount').value = '';
@@ -274,8 +379,12 @@ function renderChart(s) {
   chgEl.className = chg >= 0 ? 'up' : 'down';
   const marks = [];
   for (const p of s.positions.filter(p => p.sym === a.sym)) {
-    marks.push({ price: p.entry, color: '#ffcc33', label: `${p.side === 'long' ? 'L' : 'S'} ${p.lev}x entry` });
-    if (p.lev > 1) marks.push({ price: liquidationPrice(s, p), color: '#ff4d6d', label: bailFloor(s) > 0 ? 'bail' : 'liq' });
+    marks.push({ price: p.entry, color: '#ffcc33', dash: [2, 3], label: `${p.side === 'long' ? 'L' : 'S'} ${p.lev}x entry` });
+    if (p.lev > 1) marks.push({ price: liquidationPrice(s, p), color: '#ff4d6d', dash: [2, 3], label: bailFloor(s) > 0 ? 'bail' : 'liq' });
+    if (p.tpPrice > 0) marks.push({ price: p.tpPrice, color: '#3dff8b', dash: [6, 4], label: `TP ${fmtPrice(p.tpPrice)}` });
+    if (p.slPrice > 0) marks.push({ price: p.slPrice, color: '#ff8c42', dash: [5, 4], label: `SL ${fmtPrice(p.slPrice)}` });
+    const trail = trailingStopPrice(s, p);
+    if (trail != null) marks.push({ price: trail, color: '#a78bfa', dash: [8, 3, 2, 3], label: `🛑 trail ${fmtPrice(trail)}` });
   }
   drawChart($('#chart'), a, { marks, showMA: !!skill(s, 'chartist') });
 }
@@ -291,6 +400,17 @@ function renderTrade() {
     return `<button data-lev="${l}" class="${l === G.lev ? 'on' : ''} ${ok ? '' : 'locked'}" ${ok ? '' : 'disabled title="Locked: unlock it with the Leverage skill (or a boss week is capping it)"'}>${ok ? '' : '🔒'}${l}x</button>`;
   }).join('');
   if (levEl.dataset.html !== levHtml) { levEl.innerHTML = levHtml; levEl.dataset.html = levHtml; }
+
+  document.querySelectorAll('#tp button').forEach(b => {
+    const v = Number(b.dataset.tp);
+    b.classList.toggle('on', v === 0 && tpPct === 0);
+    b.classList.toggle('tp-on', v > 0 && v === tpPct);
+  });
+  document.querySelectorAll('#sl button').forEach(b => {
+    const v = Number(b.dataset.sl);
+    b.classList.toggle('on', v === 0 && slPct === 0);
+    b.classList.toggle('sl-on', v > 0 && v === slPct);
+  });
 
   const amt = Number($('#amount').value) || 0;
   const a = asset(s, s.selected);
@@ -313,6 +433,16 @@ function renderTrade() {
       const allowed = lossAllowed(s);
       info += ` · Liq ≈ long ${fmtPrice(a.price * (1 - allowed / G.lev))} / short ${fmtPrice(a.price * (1 + allowed / G.lev))}`;
     }
+    if (tpPct > 0) {
+      const lTp = tpSlPrices(a.price, 'long', G.lev, tpPct, 0).tpPrice;
+      const sTp = tpSlPrices(a.price, 'short', G.lev, tpPct, 0).tpPrice;
+      info += ` · TP L ${fmtPrice(lTp)} / S ${sTp ? fmtPrice(sTp) : '—'}`;
+    }
+    if (slPct > 0) {
+      const lSl = tpSlPrices(a.price, 'long', G.lev, 0, slPct).slPrice;
+      const sSl = tpSlPrices(a.price, 'short', G.lev, 0, slPct).slPrice;
+      info += ` · SL L ${lSl ? fmtPrice(lSl) : '—'} / S ${fmtPrice(sSl)}`;
+    }
     if (tooMuch) info = `<span class="down">Not enough cash (max ${fmtMoney(maxMargin(s, G.lev, 'long'))})</span>`;
   }
   $('#trade-info').innerHTML = info;
@@ -321,7 +451,7 @@ function renderTrade() {
   const shortBtn = $('#btn-short');
   shortBtn.disabled = !canDoShort || !mayShort;
   shortBtn.textContent = shortBanned(s) ? '🚫 BANNED' : canShort(s) ? '▼ SHORT' : '🔒 SHORT';
-  shortBtn.title = shortBanned(s) ? 'Short selling is banned this boss week' : canShort(s) ? '' : 'Unlock Short Selling in the skill tree';
+  shortBtn.title = shortBanned(s) ? 'Short selling is banned this boss week' : canShort(s) ? 'Open Short (S)' : 'Unlock Short Selling in the skill tree';
   const shillBtn = $('#btn-shill');
   shillBtn.hidden = !shillCap(s);
   shillBtn.disabled = shillsLeft(s) <= 0;
@@ -339,7 +469,12 @@ function renderPositions(s) {
           <div class="ttl"><b>${p.sym}</b><span class="tag ${p.side}">${p.side.toUpperCase()} ${p.lev}x</span></div>
           <div class="pnl"></div>
           <div class="meta"></div>
-          <div><button data-close="${p.id}">Close</button></div>
+          <div class="pos-acts">
+            <button data-half="${p.id}" title="Close 50% of position">½</button>
+            <button data-flip="${p.id}" title="Flip position to opposite side">⇄</button>
+            <button data-close="${p.id}" title="Close position">Close</button>
+          </div>
+          <div class="pos-orders"></div>
         </div>`).join('')
       : '<div class="empty">No positions. Your money is doing nothing. Coward.</div>';
   }
@@ -355,14 +490,39 @@ function renderPositions(s) {
     pnlEl.className = 'pnl ' + (pnl >= 0 ? 'up' : 'down');
     const liq = p.lev > 1 ? ` · liq ${fmtPrice(liquidationPrice(s, p))}` : '';
     row.querySelector('.meta').textContent = `${fmtMoney(p.margin)} @ ${fmtPrice(p.entry)} → ${fmtPrice(price)}${liq}`;
+    const orders = [];
+    if (p.tpPrice > 0) orders.push(`<span class="tp">TP ${fmtPrice(p.tpPrice)}</span>`);
+    if (p.slPrice > 0) orders.push(`<span class="sl">SL ${fmtPrice(p.slPrice)}</span>`);
+    const trail = trailingStopPrice(s, p);
+    if (trail != null) orders.push(`<span class="trail">🛑 Trail ${fmtPrice(trail)}</span>`);
+    const ordEl = row.querySelector('.pos-orders');
+    const ordHtml = orders.join(' · ');
+    if (ordEl.innerHTML !== ordHtml) ordEl.innerHTML = ordHtml;
+    const lockTicks = diamondLockTicks(s, p);
+    const halfBtn = row.querySelector('button[data-half]');
+    if (halfBtn) {
+      halfBtn.disabled = lockTicks > 0;
+      halfBtn.classList.toggle('locked-dh', lockTicks > 0);
+      halfBtn.title = lockTicks > 0 ? `Diamond Hands: locked for ${lockTicks} more tick${lockTicks === 1 ? '' : 's'}` : 'Close 50% of position';
+    }
+    const flipBtn = row.querySelector('button[data-flip]');
+    const toShort = p.side === 'long';
+    const estProceeds = Math.max(0, v - p.qty * price * feeRate(s, p.side));
+    let flipErr = '';
+    if (toShort && shortBanned(s)) flipErr = 'Short selling is banned this boss week';
+    else if (toShort && !canShort(s)) flipErr = 'Unlock Short Selling in the skill tree';
+    else if (!(estProceeds > 0)) flipErr = 'Not enough proceeds to flip';
+    else if (lockTicks > 0) flipErr = `Diamond Hands: locked for ${lockTicks} more tick${lockTicks === 1 ? '' : 's'}`;
+    flipBtn.disabled = !!flipErr;
+    flipBtn.classList.toggle('locked-dh', lockTicks > 0);
+    flipBtn.title = flipErr || `Flip to ${toShort ? 'SHORT' : 'LONG'}`;
     row.classList.toggle('danger', p.lev > 1 && v / p.margin < 0.6);
     const btn = row.querySelector('button[data-close]');
-    const lockTicks = diamondLockTicks(s, p);
     if (btn) {
       btn.disabled = lockTicks > 0;
       btn.classList.toggle('locked-dh', lockTicks > 0);
       btn.textContent = lockTicks > 0 ? `💎 ${lockTicks}t` : 'Close';
-      btn.title = lockTicks > 0 ? `Diamond Hands: cannot close a losing position for ${lockTicks} more tick${lockTicks === 1 ? '' : 's'}` : '';
+      btn.title = lockTicks > 0 ? `Diamond Hands: cannot close a losing position for ${lockTicks} more tick${lockTicks === 1 ? '' : 's'}` : 'Close position';
     }
   }
 }
@@ -580,8 +740,21 @@ const MODALS = {
       <p>Rumors come from <b>named sources</b>. Each has a track record this run (✓ right / ✗ wrong). Some are reliable. Some are Chad.</p>
       <h3>Daily run</h3>
       <p>Everybody gets the same seed each day (UTC): same market, archetype, modifier, boss targets and boon offers. Legacy perks are disabled so everyone starts on equal footing. One attempt per day. Your score is your <b>peak net worth</b>, ranked on the daily leaderboard.</p>
-      <h3>Controls</h3>
-      <p><b>Space</b> pause · <b>1/2/4</b> speed · <b>Enter</b> in the amount box = long · <b>Esc</b> close · click any whisper, news item, or position to jump to its chart. Opening any menu pauses the market.</p>
+      <h3>Active trading &amp; controls</h3>
+      <p>Use <b>TP / SL</b> presets before opening a position to set automatic Take-Profit and Stop-Loss levels (shown on the chart alongside Entry, Liq/Bail, and any armed Trailing Stop).
+      On open positions, click <b>½</b> to close 50% and lock in partial gains, or <b>⇄</b> to close and immediately flip to the opposite side at legal leverage.</p>
+      <div class="help-keys">
+        <span><kbd>↑</kbd> <kbd>↓</kbd> / <kbd>[</kbd> <kbd>]</kbd></span><span>Cycle market assets</span>
+        <span><kbd>F</kbd></span><span>Focus margin amount box</span>
+        <span><kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd> <kbd>R</kbd></span><span>Set margin to 10% / 25% / 50% / MAX</span>
+        <span><kbd>A</kbd> / <kbd>D</kbd></span><span>Step leverage down / up</span>
+        <span><kbd>B</kbd> / <kbd>L</kbd></span><span>Open Long (<kbd>Enter</kbd> in amount box)</span>
+        <span><kbd>S</kbd></span><span>Open Short (<kbd>Shift</kbd>+<kbd>Enter</kbd> in amount box)</span>
+        <span><kbd>X</kbd> / <kbd>Shift</kbd>+<kbd>X</kbd></span><span>Close selected asset position / Close all</span>
+        <span><kbd>Space</kbd> / <kbd>1</kbd> <kbd>2</kbd> <kbd>4</kbd></span><span>Pause &amp; game speed</span>
+        <span><kbd>Esc</kbd></span><span>Exit input or close modal</span>
+      </div>
+      <p class="muted">Click any whisper, news item, or position to jump to its chart. Opening any menu pauses the market.</p>
       <div class="row"><button class="btn primary" data-act="close">Got it</button></div>`;
   },
 
@@ -631,6 +804,7 @@ const MODALS = {
         <input type="number" id="pay-custom" min="0" step="any" placeholder="custom $" />
         <button class="btn" data-act="pay-custom">Pay</button>
       </div>
+      <div class="muted" id="shark-interest-hint" style="margin-top:6px">${sharkInterestHint(s, due > 0 ? due : pay)}</div>
       ${skill(s, 'extension') ? `<div class="row" style="margin-top:8px"><button class="btn" data-act="extend" ${s.extensionUsed ? 'disabled' : ''}>🗓️ "I get paid Friday" (+2 days${s.extensionUsed ? ', used this week' : ''})</button></div>` : ''}
       <h3>Desperate measures</h3>
       <div class="row"><button class="btn danger" data-act="payday" ${s.daily.payday ? 'disabled' : ''}>💸 Payday loan: +${fmtMoney(pd)} cash / +${fmtMoney(pd * 1.6)} debt ${s.daily.payday ? '(once per day)' : ''}</button></div>
@@ -884,6 +1058,15 @@ const MODALS = {
   },
 };
 
+
+function sharkInterestHint(s, amt) {
+  const due = dueRemaining(s);
+  const earlyHint = due > 0 && !s.earlyPayClaimed && daysUntilDeadline(s) >= 2
+    ? ' · ⚡ Pay weekly due ≥2d early for +15 XP'
+    : '';
+  if (!(amt > 0)) return earlyHint ? earlyHint.slice(3) : '';
+  return `Paying ${fmtMoney(amt)} saves ~${fmtMoney(dailyInterestSaved(s, amt))}/day in interest${earlyHint}`;
+}
 
 function statsBlock(s) {
   const st = s.stats;

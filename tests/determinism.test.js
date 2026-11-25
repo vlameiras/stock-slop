@@ -184,6 +184,8 @@ describe('PRNG determinism & stream isolation', () => {
     assert.equal(loaded.boss, null);
     assert.deepEqual(loaded.bossDone, {});
     assert.equal(loaded.weekInAct, 1);
+    assert.equal(loaded.earlyPayClaimed, false);
+    assert.deepEqual(loaded.milestones, {});
     assert.equal(loaded.casinoBoost, 0);
     assert.equal(loaded.stats.bossesBeaten, 0);
     assert.deepEqual(loaded.stats.boonEarned, {});

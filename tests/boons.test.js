@@ -26,10 +26,12 @@ import {
   closePosition,
   diamondLockTicks,
   feeRate,
+  flipPosition,
   leverageOptions,
   liquidationPrice,
   lossAllowed,
   openPosition,
+  partialClosePosition,
 } from '../public/js/trading.js';
 import { interestRate, onNewDay } from '../public/js/economy.js';
 import { hasSourceIntel, shortFeeMul } from '../public/js/fx.js';
@@ -512,5 +514,68 @@ describe('Boons overhaul (#5): synergy breakdowns, seeded rerolls, tags, and Dar
     assert.ok(Math.abs(s.cash - cashBeforeLiq * 0.75) < 1e-9);
     assert.ok(Math.abs(tradeSummaries[tradeSummaries.length - 1].wipedCash - cashBeforeLiq * 0.25) < 1e-9);
     assert.ok(s.cash >= 0);
+  });
+
+  it('integrates #5 cursed boons & synergy receipts with #6 partialClosePosition, flipPosition, and TP/SL', () => {
+    const s = makeRun({ archetype: 'whistleblower' });
+    s.cash = 1000;
+    s.skills.leverage = 2;
+    s.skills.short = 1;
+    s.boons.diamondhands = 1;
+    s.boons.doubleornothing = 1;
+    asset(s, 'SLOP').price = 100;
+
+    // Open >= 75% cash with TP/SL
+    openPosition(s, 'SLOP', 'long', 800, 2, { tpPct: 1, slPct: 0.5 });
+    const pos = s.positions[0];
+    assert.equal(pos.allIn, true);
+    assert.equal(pos.openedAt, 0);
+
+    // Losing at t=5 (<15 ticks): partialClosePosition and flipPosition are BOTH blocked by diamondhands
+    s.t = 5;
+    asset(s, 'SLOP').price = 90;
+    const partBlocked = partialClosePosition(s, pos.id, 0.5);
+    assert.deepEqual(partBlocked, { blocked: true, reason: 'diamondhands', ticksLeft: 10, id: pos.id, sym: 'SLOP' });
+    const flipBlocked = flipPosition(s, pos.id);
+    assert.deepEqual(flipBlocked, { blocked: true, reason: 'diamondhands', ticksLeft: 10, id: pos.id, sym: 'SLOP' });
+    assert.equal(s.positions.length, 1);
+    assert.equal(pos.margin, 800);
+
+    // Held >= 25 ticks & winning: partialClosePosition emits synergy breakdown, preserves openedAt/allIn & TP/SL, and updates boonEarned
+    s.t = 25;
+    asset(s, 'SLOP').price = 130;
+    tradeSummaries.length = 0;
+    assert.equal(partialClosePosition(s, pos.id, 0.5), null);
+    assert.equal(s.positions.length, 1);
+    assert.equal(pos.margin, 400);
+    assert.equal(pos.openedAt, 0);
+    assert.equal(pos.allIn, true);
+    assert.equal(pos.tpPrice, 150);
+    assert.equal(tradeSummaries.length, 1);
+    assert.equal(tradeSummaries[0].reason, 'partial');
+    assert.deepEqual(tradeSummaries[0].items.map(x => x.id), ['diamondhands', 'doubleornothing']);
+    assert.ok(s.stats.boonEarned.diamondhands > 0);
+    assert.ok(s.stats.boonEarned.doubleornothing > 0);
+
+    // Flip winning remaining slice: closes long with synergy breakdown and opens short
+    tradeSummaries.length = 0;
+    assert.equal(flipPosition(s, pos.id), null);
+    assert.equal(tradeSummaries.length, 1);
+    assert.equal(s.positions.length, 1);
+    assert.equal(s.positions[0].side, 'short');
+    assert.equal(s.positions[0].lev, 2);
+
+    // TP trigger with synergy boon emits tradeClosed + preserves TP toast
+    s.boons.carry = 1;
+    s.positions[0].tpPrice = 110;
+    asset(s, 'SLOP').price = 105;
+    tradeSummaries.length = 0;
+    toasts.length = 0;
+    checkLiquidations(s);
+    assert.equal(s.positions.length, 0);
+    assert.equal(tradeSummaries.length, 1);
+    assert.equal(tradeSummaries[0].reason, 'tp');
+    assert.ok(tradeSummaries[0].items.some(x => x.id === 'carry'));
+    assert.ok(toasts.some(t => t.tone === 'good' && t.msg.startsWith('🎯 Take-profit hit on $SLOP:')));
   });
 });
