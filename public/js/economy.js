@@ -3,7 +3,7 @@ import { ACTS, PAWNABLES, VOICES } from './data.js';
 import { act, addAssetsForAct, day, dueRemaining, netWorth, scale, skill } from './state.js';
 import { gainXP } from './progression.js';
 import { shill as doShill, pushNews } from './market.js';
-import { boon, dueMul, highRollerWinMul, houseSpinMul, idleCashFee, interestMul, shillXpBonus, weekDays } from './fx.js';
+import { addBoonEarned, boon, dueMul, highRollerWinMul, houseSpinMul, idleCashFee, interestMul, shillXpBonus, weekDays } from './fx.js';
 import { endBoss, maybeStartBoss } from './boss.js';
 import { queueBoon } from './boons.js';
 import { bus, toast, fmtMoney, pchance, ppick } from './util.js';
@@ -35,9 +35,18 @@ export function onNewDay(s) {
     toast(`🏦 ${act(s).creditor} skimmed ${fmtMoney(skim)} in "account maintenance fees".`, 'warn');
   }
 
-  const hustle = (SIDE_HUSTLE[skill(s, 'sidehustle')] + 15 * boon(s, 'gig')) * scale(s);
+  if (boon(s, 'ponzi') > 0 && s.cash > 0 && !s.won) {
+    const inflow = s.cash * 0.12 * boon(s, 'ponzi');
+    s.cash += inflow;
+    addBoonEarned(s, 'ponzi', inflow);
+    toast(`🔺 Ponzi inflows paid ${fmtMoney(inflow)}`, 'good');
+  }
+
+  const gigPay = 15 * boon(s, 'gig') * scale(s);
+  const hustle = SIDE_HUSTLE[skill(s, 'sidehustle')] * scale(s) + gigPay;
   if (hustle) {
     s.cash += hustle;
+    if (gigPay > 0) addBoonEarned(s, 'gig', gigPay);
     toast(`🛵 Side hustle paid ${fmtMoney(hustle)}`, 'good');
   }
 
@@ -80,7 +89,7 @@ function resolveDeadline(s) {
     s.cash = 0;
     const penalty = (owed - taken) * 0.25;
     s.debt += penalty;
-    s.strikes++;
+    s.strikes += boon(s, 'wiretap') > 0 ? 2 : 1;
     bus.emit('shake');
     bus.emit('strike', { taken, penalty, threat: act(s).threat, line: say(s, 'strike') });
     if (s.strikes >= s.maxStrikes) return gameOver(s, `${act(s).creditor}'s patience has run out. So have your fingers.`);
@@ -219,7 +228,10 @@ function onCasinoWager(s, stake, net) {
     const stacks = boon(s, 'taxwriteoff');
     const loss = -net;
     const cut = Math.min(Math.max(0, s.debt - 1), loss * 0.05 * stacks);
-    if (cut > 0) s.debt -= cut;
+    if (cut > 0) {
+      s.debt -= cut;
+      addBoonEarned(s, 'taxwriteoff', cut);
+    }
     xp = grantCasinoXP(s, Math.min(18, Math.max(2, Math.round((loss / act(s).debt) * 90 * stacks))), stake);
   }
   return xp;

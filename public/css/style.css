@@ -143,6 +143,7 @@ main {
 .pos .meta { color: var(--muted); font-size: 11px; }
 .pos button { background: none; border: 1px solid var(--line); border-radius: 4px; font-size: 11px; padding: 1px 8px; }
 .pos button:hover { border-color: var(--text); }
+.pos button.locked-dh { border-color: rgba(255, 77, 109, 0.55); color: var(--down); opacity: 0.75; }
 .pos.danger { box-shadow: inset 0 0 0 1px var(--down); animation: pulse 0.6s infinite; }
 .empty { color: var(--muted); font-size: 12px; padding: 6px 0; }
 
@@ -269,10 +270,43 @@ main {
 .boon-card.rare .rar { color: var(--gold); }
 .boon-card:hover { border-color: var(--text); }
 .boon-card .own { color: var(--up); font-size: 11px; }
+.boon-card-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; width: 100%; }
+.syn-badge {
+  font-size: 10px; font-weight: 800; letter-spacing: 0.08em; padding: 2px 7px; border-radius: 999px;
+  background: rgba(61, 255, 139, 0.15); border: 1px solid var(--up); color: var(--up);
+  box-shadow: 0 0 10px rgba(61, 255, 139, 0.35);
+}
+.boon-card.has-synergy:not(.cursed) { box-shadow: 0 0 16px rgba(61, 255, 139, 0.14); }
+.boon-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
+.btag {
+  font-size: 10px; text-transform: uppercase; letter-spacing: 0.06em; padding: 1px 6px; border-radius: 4px;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); color: var(--muted);
+}
+.btag.match { color: var(--up); border-color: rgba(61, 255, 139, 0.55); background: rgba(61, 255, 139, 0.12); font-weight: 700; }
+.boon-card.cursed {
+  border-color: var(--down);
+  background: linear-gradient(160deg, #210a13 0%, #140b18 60%, #1a120a 100%);
+  box-shadow: 0 0 18px rgba(255, 77, 109, 0.2);
+}
+.boon-card.cursed .rar {
+  color: var(--gold); background: rgba(255, 77, 109, 0.2); border: 1px solid rgba(255, 77, 109, 0.65);
+  padding: 1px 6px; border-radius: 4px;
+}
+.boon-card.cursed:hover { border-color: var(--gold); }
+.btn.tab-btn { border-color: var(--amber); color: var(--amber); }
 .build-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 .build-item { background: var(--panel-2); border-radius: 8px; padding: 8px 10px; font-size: 12px; }
 .build-item b { font-size: 13px; }
 .build-item small { display: block; color: var(--muted); }
+.build-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 6px; margin-bottom: 3px; }
+.build-badges { display: flex; flex-wrap: wrap; gap: 4px; justify-content: flex-end; }
+.boon-mvp { font-size: 11px; font-weight: 800; padding: 1px 6px; border-radius: 6px; background: rgba(255, 255, 255, 0.05); white-space: nowrap; }
+.boon-mvp.top { border: 1px solid rgba(255, 204, 51, 0.6); }
+.build-item.cursed { border: 1px solid rgba(255, 77, 109, 0.65); background: linear-gradient(160deg, #1d0b12, #161220); }
+.dark-pill {
+  font-size: 10px; font-weight: 800; letter-spacing: 0.08em; padding: 1px 6px; border-radius: 6px;
+  background: rgba(255, 77, 109, 0.18); border: 1px solid var(--down); color: var(--gold); white-space: nowrap;
+}
 .src-row { display: grid; grid-template-columns: 28px 1fr auto; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
 .src-row .rec { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .src-row small { color: var(--muted); display: block; }
@@ -337,6 +371,22 @@ main {
 .toast.warn { border-color: var(--amber); }
 .toast.level { border-color: var(--violet); background: #1d1530; font-weight: 800; }
 .toast.out { opacity: 0; transform: translateX(20px); transition: all 0.3s; }
+.toast.synergy {
+  max-width: min(460px, calc(100vw - 36px));
+  display: flex; flex-direction: column; gap: 6px; padding: 10px 12px;
+  border-color: var(--gold);
+  background: linear-gradient(160deg, #171426 0%, #10101a 100%);
+}
+.toast.synergy.bad { border-color: var(--down); }
+.syn-head, .syn-total { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 12px; }
+.syn-total { border-top: 1px solid var(--line); padding-top: 5px; font-weight: 800; }
+.syn-pills { display: flex; flex-wrap: wrap; gap: 5px; }
+.syn-pill {
+  font-size: 11px; padding: 2px 7px; border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05); border: 1px solid var(--line);
+}
+.syn-pill.pos { border-color: rgba(61, 255, 139, 0.45); color: var(--up); }
+.syn-pill.neg { border-color: rgba(255, 77, 109, 0.5); color: var(--down); }
 
 /* ---------- juice ---------- */
 body.shake main { animation: shake 0.45s; }
