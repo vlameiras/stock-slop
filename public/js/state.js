@@ -89,7 +89,7 @@ export function newRun(meta, opts = {}) {
     pawned: {},
     daily: { payday: 0, shill: 0, houseSpin: 0, freeUsed: false, casinoXp: 0 },
     casinoBoost: 0,
-    stats: { trades: 0, wins: 0, losses: 0, liquidations: 0, realized: 0, peakNetWorth: cash - a.debt, actsCleared: 0, casinoNet: 0, biggestWin: 0, bossesBeaten: 0 },
+    stats: { trades: 0, wins: 0, losses: 0, liquidations: 0, realized: 0, peakNetWorth: cash - a.debt, actsCleared: 0, casinoNet: 0, biggestWin: 0, bossesBeaten: 0, boonEarned: {} },
     selected: 'SLOP',
     over: false,
     won: false,
@@ -110,6 +110,7 @@ export function migrate(s) {
   s.boons ||= {};
   s.boonQueue ||= [];
   s.boonOffer ??= null;
+  if (s.boonOffer) s.boonOffer.rerolls ??= 0;
   s.boonRolls ||= 0;
   s.sources ||= {};
   s.boss ??= null;
@@ -126,6 +127,7 @@ export function migrate(s) {
   s.casinoBoost ||= 0;
   s.stats ||= {};
   s.stats.bossesBeaten ||= 0;
+  s.stats.boonEarned ||= {};
   return s;
 }
 

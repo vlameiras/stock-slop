@@ -197,8 +197,8 @@ export function pushNews(s, text, tone = 'info', sym = null, src = null) {
 // Events the player can currently see ahead of time, given their Intel skills.
 export function visibleWhispers(s) {
   const baseInsider = INSIDER_LEAD[s.skills?.insider || 0];
-  const bonus = (baseInsider > 0 || boon(s, 'tipster') > 0) ? rumorLeadBonus(s) : 0;
-  const insider = baseInsider + 8 * boon(s, 'tipster') + bonus;
+  const bonus = (baseInsider > 0 || boon(s, 'tipster') > 0 || boon(s, 'wiretap') > 0) ? rumorLeadBonus(s) : 0;
+  const insider = baseInsider + 8 * boon(s, 'tipster') + 12 * boon(s, 'wiretap') + bonus;
   const rugdar = s.skills?.rugdar ? RUGDAR_LEAD : 0;
   if (!insider && !rugdar) return [];
   const list = s.events

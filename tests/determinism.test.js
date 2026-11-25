@@ -188,6 +188,15 @@ describe('PRNG determinism & stream isolation', () => {
     assert.deepEqual(loaded.milestones, {});
     assert.equal(loaded.casinoBoost, 0);
     assert.equal(loaded.stats.bossesBeaten, 0);
+    assert.deepEqual(loaded.stats.boonEarned, {});
+
+    // Migrating a snapshot with an older boonOffer lacking `rerolls`
+    localStorage.setItem('stockslop.run.v1', JSON.stringify({
+      ...legacyV2,
+      boonOffer: { src: 'week', ids: ['windfall', 'freeday', 'xpboost'] },
+    }));
+    const withOffer = loadRun();
+    assert.equal(withOffer.boonOffer.rerolls, 0);
   });
 
   it('coinFlip and spinSlots never perturb world rng, mood, events, or any asset prices', () => {

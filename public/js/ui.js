@@ -5,7 +5,7 @@ import {
 } from './state.js';
 import { confLabel, MOODS, sourceAccuracy, sourceRecord, visibleWhispers } from './market.js';
 import {
-  bailFloor, canShort, closeAll, closePosition, feeRate, flipPosition, leverageOptions, liquidationPrice, lossAllowed, maxMargin, openFee,
+  bailFloor, canShort, closeAll, closePosition, diamondLockTicks, feeRate, flipPosition, leverageOptions, liquidationPrice, lossAllowed, maxMargin, openFee,
   openPosition, partialClosePosition, shortBanned, tpSlPrices, trailingStopPrice,
 } from './trading.js';
 import {
@@ -13,7 +13,7 @@ import {
 } from './economy.js';
 import { actPassive, archetype, boon, bossDef, hasSourceIntel, longProfitTax, modifier, weekDays } from './fx.js';
 import { bossStepDays } from './boss.js';
-import { currentOffer, skipBoon, takeBoon } from './boons.js';
+import { boonSynergies, currentOffer, ownedSynergyTags, rerollBoon, rerollCost, skipBoon, takeBoon } from './boons.js';
 import { dailyDate, dailyResult, dailySeed, fetchBoard, submitScore } from './daily.js';
 import { isMuted, play, setMuted } from './audio.js';
 import { buyPerk, buySkill, legacyForRun, perkStatus, skillStatus, toRoman, xpNeeded } from './progression.js';
@@ -95,20 +95,26 @@ export function initUI(h) {
   $('#positions').addEventListener('click', e => {
     const half = e.target.closest('button[data-half]');
     if (half) {
-      const err = partialClosePosition(G.s, Number(half.dataset.half), 0.5);
-      if (err) showToast(err, 'bad'); else play('trade');
-      render();
+      if (!half.disabled) {
+        const err = partialClosePosition(G.s, Number(half.dataset.half), 0.5);
+        if (typeof err === 'string') showToast(err, 'bad');
+        else if (!err) play('trade');
+        render();
+      }
       return;
     }
     const flip = e.target.closest('button[data-flip]');
     if (flip) {
-      const err = flipPosition(G.s, Number(flip.dataset.flip));
-      if (err) showToast(err, 'bad'); else play('trade');
-      render();
+      if (!flip.disabled) {
+        const err = flipPosition(G.s, Number(flip.dataset.flip));
+        if (typeof err === 'string') showToast(err, 'bad');
+        else if (!err) play('trade');
+        render();
+      }
       return;
     }
     const b = e.target.closest('button[data-close]');
-    if (b) { closePosition(G.s, Number(b.dataset.close)); render(); return; }
+    if (b) { if (!b.disabled) { closePosition(G.s, Number(b.dataset.close)); render(); } return; }
     const row = e.target.closest('.pos[data-sym]');
     if (row) { G.s.selected = row.dataset.sym; render(); }
   });
@@ -208,6 +214,7 @@ export function initUI(h) {
   window.addEventListener('resize', () => render());
 
   bus.on('toast', ({ msg, tone }) => showToast(msg, tone));
+  bus.on('tradeClosed', showSynergyReceipt);
   bus.on('shake', () => pulseBody('shake', 450));
   bus.on('bigWin', () => pulseBody('flash', 800));
   bus.on('bigEvent', e => pulseBody(e.type === 'rug' ? 'flash-bad' : 'flash', 800));
@@ -373,7 +380,7 @@ function renderChart(s) {
   const marks = [];
   for (const p of s.positions.filter(p => p.sym === a.sym)) {
     marks.push({ price: p.entry, color: '#ffcc33', dash: [2, 3], label: `${p.side === 'long' ? 'L' : 'S'} ${p.lev}x entry` });
-    if (p.lev > 1) marks.push({ price: liquidationPrice(s, p), color: '#ff4d6d', dash: [2, 3], label: bailFloor(s) ? 'bail' : 'liq' });
+    if (p.lev > 1) marks.push({ price: liquidationPrice(s, p), color: '#ff4d6d', dash: [2, 3], label: bailFloor(s) > 0 ? 'bail' : 'liq' });
     if (p.tpPrice > 0) marks.push({ price: p.tpPrice, color: '#3dff8b', dash: [6, 4], label: `TP ${fmtPrice(p.tpPrice)}` });
     if (p.slPrice > 0) marks.push({ price: p.slPrice, color: '#ff8c42', dash: [5, 4], label: `SL ${fmtPrice(p.slPrice)}` });
     const trail = trailingStopPrice(s, p);
@@ -471,10 +478,12 @@ function renderPositions(s) {
         </div>`).join('')
       : '<div class="empty">No positions. Your money is doing nothing. Coward.</div>';
   }
+  const floor = bailFloor(s);
   for (const row of el.querySelectorAll('.pos')) {
     const p = s.positions.find(x => x.id === Number(row.dataset.id));
     const price = asset(s, p.sym).price;
-    const v = Math.max(0, posValue(p, price));
+    const minFloor = p.margin * Math.min(0, floor);
+    const v = Math.max(minFloor, posValue(p, price));
     const pnl = v - p.margin;
     const pnlEl = row.querySelector('.pnl');
     pnlEl.textContent = `${fmtMoney(pnl, { sign: true })} (${fmtPct(pnl / p.margin)})`;
@@ -489,6 +498,13 @@ function renderPositions(s) {
     const ordEl = row.querySelector('.pos-orders');
     const ordHtml = orders.join(' · ');
     if (ordEl.innerHTML !== ordHtml) ordEl.innerHTML = ordHtml;
+    const lockTicks = diamondLockTicks(s, p);
+    const halfBtn = row.querySelector('button[data-half]');
+    if (halfBtn) {
+      halfBtn.disabled = lockTicks > 0;
+      halfBtn.classList.toggle('locked-dh', lockTicks > 0);
+      halfBtn.title = lockTicks > 0 ? `Diamond Hands: locked for ${lockTicks} more tick${lockTicks === 1 ? '' : 's'}` : 'Close 50% of position';
+    }
     const flipBtn = row.querySelector('button[data-flip]');
     const toShort = p.side === 'long';
     const estProceeds = Math.max(0, v - p.qty * price * feeRate(s, p.side));
@@ -496,14 +512,23 @@ function renderPositions(s) {
     if (toShort && shortBanned(s)) flipErr = 'Short selling is banned this boss week';
     else if (toShort && !canShort(s)) flipErr = 'Unlock Short Selling in the skill tree';
     else if (!(estProceeds > 0)) flipErr = 'Not enough proceeds to flip';
+    else if (lockTicks > 0) flipErr = `Diamond Hands: locked for ${lockTicks} more tick${lockTicks === 1 ? '' : 's'}`;
     flipBtn.disabled = !!flipErr;
+    flipBtn.classList.toggle('locked-dh', lockTicks > 0);
     flipBtn.title = flipErr || `Flip to ${toShort ? 'SHORT' : 'LONG'}`;
     row.classList.toggle('danger', p.lev > 1 && v / p.margin < 0.6);
+    const btn = row.querySelector('button[data-close]');
+    if (btn) {
+      btn.disabled = lockTicks > 0;
+      btn.classList.toggle('locked-dh', lockTicks > 0);
+      btn.textContent = lockTicks > 0 ? `💎 ${lockTicks}t` : 'Close';
+      btn.title = lockTicks > 0 ? `Diamond Hands: cannot close a losing position for ${lockTicks} more tick${lockTicks === 1 ? '' : 's'}` : 'Close position';
+    }
   }
 }
 
 function renderWhispers(s) {
-  const has = skill(s, 'insider') || skill(s, 'rugdar') || boon(s, 'tipster');
+  const has = skill(s, 'insider') || skill(s, 'rugdar') || boon(s, 'tipster') || boon(s, 'wiretap');
   $('#whispers-panel').hidden = !has;
   if (!has) return;
   const ws = visibleWhispers(s);
@@ -559,6 +584,35 @@ function showToast(msg, tone) {
   box.appendChild(t);
   while (box.children.length > 6) box.firstChild.remove();
   setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, 3800);
+}
+
+function showSynergyReceipt(summary) {
+  if (!summary || !summary.items || summary.items.length === 0) return;
+  const box = $('#toasts');
+  if (!box) return;
+  const finalPnl = summary.finalPnl ?? summary.net ?? 0;
+  const sideLabel = String(summary.side || '').toUpperCase();
+  const pills = summary.items.map(it => {
+    const pctStr = Number.isFinite(it.pct) && it.pct !== 0 ? `${it.pct > 0 ? '+' : ''}${Math.round(it.pct * 100)}%` : '';
+    const amtStr = Number.isFinite(it.amt) ? fmtMoney(it.amt, { sign: true }) : '';
+    const cls = (it.amt ?? it.pct ?? 0) >= 0 ? 'pos' : 'neg';
+    return `<span class="syn-pill ${cls}">${it.icon ? `${esc(it.icon)} ` : ''}${esc(it.name)} <b>${esc(pctStr || amtStr)}${pctStr && amtStr ? ` (${esc(amtStr)})` : ''}</b></span>`;
+  }).join('');
+  const t = document.createElement('div');
+  t.className = `toast synergy ${finalPnl >= 0 ? 'good' : 'bad'}`;
+  t.innerHTML = `
+    <div class="syn-head">
+      <b>⚡ ${esc(summary.sym)} ${esc(sideLabel)} ${Number(summary.lev) || 1}x</b>
+      <span>Base ${esc(fmtMoney(summary.basePnl, { sign: true }))}</span>
+    </div>
+    <div class="syn-pills">${pills}</div>
+    <div class="syn-total">
+      <span>Final${summary.payout != null ? ` · Payout ${esc(fmtMoney(summary.payout))}` : ''}</span>
+      <b class="${finalPnl >= 0 ? 'up' : 'down'}">${esc(fmtMoney(finalPnl, { sign: true }))}</b>
+    </div>`;
+  box.appendChild(t);
+  while (box.children.length > 6) box.firstChild.remove();
+  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 300); }, 5500);
 }
 
 function showComms({ face, name, text, key }) {
@@ -804,6 +858,13 @@ const MODALS = {
       boss: ['🏆 BOSS WEEK SURVIVED', 'The creditor is rattled. Pick a better boon.'],
       act: ['💰 DEBT CLEARED', 'A fresh start and a better boon. Pick one.'],
     }[offer.src];
+    const ownedTags = ownedSynergyTags(s);
+    const rr = rerollCost(s);
+    const rerollBtn = rr.exhausted
+      ? `<button class="btn" data-act="boon-reroll" disabled>🎲 Reroll Offer (${rr.max}/${rr.max} used)</button>`
+      : rr.canCash
+        ? `<button class="btn" data-act="boon-reroll">🎲 Reroll Offer · ${esc(fmtMoney(rr.cashCost))} <span class="muted">(${rr.max - rr.rerolls}/${rr.max} left)</span></button>`
+        : `<button class="btn tab-btn" data-act="boon-reroll" title="Not enough cash — adds to debt">🎲 Put it on the tab (+${esc(fmtMoney(rr.tabCost))} debt) <span class="muted">(${rr.max - rr.rerolls}/${rr.max} left)</span></button>`;
     return `
       <h1>${head[0]}</h1>
       <p class="lead">${head[1]}${s.boonQueue.length > 1 ? ` <span class="muted">(${s.boonQueue.length - 1} more waiting)</span>` : ''}</p>
@@ -811,13 +872,22 @@ const MODALS = {
         ${offer.ids.map(id => {
           const def = BOONS.find(b => b.id === id);
           const have = boon(s, id);
-          return `<button class="boon-card ${def.rarity}" data-act="boon" data-id="${id}">
-            <span class="rar">${def.rarity}</span><span class="ic">${def.icon}</span>
-            <span class="nm">${esc(def.name)}</span><span class="ds">${esc(def.desc)}</span>
+          const tags = def.tags || [];
+          const matched = boonSynergies(s, def);
+          const rarLabel = def.rarity === 'cursed' ? 'DARK POOL' : def.rarity;
+          return `<button class="boon-card ${def.rarity}${matched.length ? ' has-synergy' : ''}" data-act="boon" data-id="${id}">
+            <div class="boon-card-top">
+              <span class="rar">${esc(rarLabel)}</span>
+              ${matched.length ? '<span class="syn-badge">⚡ SYNERGY</span>' : ''}
+            </div>
+            <span class="ic">${def.icon}</span>
+            <span class="nm">${esc(def.name)}</span>
+            <span class="ds">${esc(def.desc)}</span>
+            ${tags.length ? `<div class="boon-tags">${tags.map(t => `<span class="btag${ownedTags.has(t) ? ' match' : ''}">${esc(t)}</span>`).join('')}</div>` : ''}
             ${have ? `<span class="own">You have ×${have}</span>` : ''}</button>`;
         }).join('')}
       </div>
-      <div class="row"><button class="btn" data-act="boon-skip">Pass (+75 XP)</button></div>`;
+      <div class="row">${rerollBtn}<button class="btn" data-act="boon-skip">Pass (+75 XP)</button></div>`;
   },
 
   boss(s, d) {
@@ -849,6 +919,8 @@ const MODALS = {
     const passive = actPassive(s);
     const boss = bossDef(s);
     const owned = BOONS.filter(b => boon(s, b.id) > 0);
+    const earnedMap = s.stats?.boonEarned || {};
+    const maxEarned = Math.max(0, ...owned.map(b => earnedMap[b.id] || 0));
     return `
       <h1>🎒 This run</h1>
       ${s.dailyRun ? `<div class="modal-tag">📅 DAILY ${esc(s.dailyRun)}</div>` : ''}
@@ -857,7 +929,22 @@ const MODALS = {
       ${m.id ? `<div class="modbox"><b>${m.icon} ${esc(m.name)}</b><div class="muted">${esc(m.desc)}</div></div>` : ''}
       ${boss ? `<div class="boss-banner"><b>⚠ BOSS WEEK: ${esc(boss.name)}</b><div>${esc(boss.blurb)}</div></div>` : ''}
       <h3>Boons (${owned.reduce((n, b) => n + boon(s, b.id), 0)})</h3>
-      ${owned.length ? `<div class="build-list">${owned.map(b => `<div class="build-item"><b>${b.icon} ${esc(b.name)}${boon(s, b.id) > 1 ? ` ×${boon(s, b.id)}` : ''}</b><small>${esc(b.desc)}</small></div>`).join('')}</div>`
+      ${owned.length ? `<div class="build-list">${owned.map(b => {
+        const cnt = boon(s, b.id);
+        const earned = earnedMap[b.id] || 0;
+        const isTop = maxEarned > 0 && Math.abs(earned - maxEarned) < 1e-6;
+        const cursed = b.rarity === 'cursed';
+        return `<div class="build-item${cursed ? ' cursed' : ''}">
+          <div class="build-head">
+            <b>${b.icon} ${esc(b.name)}${cnt > 1 ? ` ×${cnt}` : ''}</b>
+            <span class="build-badges">
+              ${cursed ? '<span class="dark-pill">DARK POOL</span>' : ''}
+              ${Math.abs(earned) >= 0.005 ? `<span class="boon-mvp ${earned >= 0 ? 'up' : 'down'}${isTop ? ' top' : ''}">${isTop ? '🏆 ' : ''}${esc(fmtMoney(earned, { sign: true }))}</span>` : ''}
+            </span>
+          </div>
+          <small>${esc(b.desc)}</small>
+        </div>`;
+      }).join('')}</div>`
         : '<p class="muted">None yet. Make a payment to pick one.</p>'}
       <h3>Who to trust</h3>
       ${Object.entries(SOURCES).filter(([id]) => id !== 'boss').map(([id, src]) => {
@@ -1079,6 +1166,7 @@ function onModalClick(e) {
     case 'pawn': pawn(s, b.dataset.id); break;
     case 'newrun': hooks.newRun(); return;
     case 'boon': if (takeBoon(s, b.dataset.id)) closeModal(); return;
+    case 'boon-reroll': if (rerollBoon(s).ok) { renderModal(); render(); } return;
     case 'boon-skip': skipBoon(s); closeModal(); return;
     case 'daily-start': hooks.startDaily(); return;
     case 'toggle-mods': hooks.setModifiers(b.dataset.on === '1'); return;
