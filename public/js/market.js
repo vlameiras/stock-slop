@@ -1,6 +1,6 @@
 import { HEADLINES, HISTORY_LEN, SECTOR_NAMES, SOURCES } from './data.js';
 import { gauss, rand, randInt, pick, chance, fill, bus, hashStr, withRng, rngState, setRngState, weighted, prand, prandInt, pchance, clamp } from './util.js';
-import { boon, fakeShift, modifier, moodSpeed, worldDrift, worldVol } from './fx.js';
+import { boon, fakeShift, hasSourceIntel, modifier, moodSpeed, rumorLeadBonus, shillMomMul, worldDrift, worldVol } from './fx.js';
 
 export const EVENT_LEAD = 30;                     // ticks between an event being scheduled and firing
 export const INSIDER_LEAD = [0, 8, 15, 24];       // ticks of advance notice per Insider rank
@@ -103,6 +103,12 @@ function pickSource(type) {
   return ids.length ? pick(ids) : null;
 }
 export const sourceRecord = (s, id) => s.sources?.[id] || { right: 0, wrong: 0 };
+export function sourceAccuracy(s, id) {
+  if (!hasSourceIntel(s)) return null;
+  const src = SOURCES[id];
+  if (!src || id === 'boss') return null;
+  return 1 - clamp(src.fake + fakeShift(s), 0.02, 0.95);
+}
 function logSource(s, id, right) {
   if (!id || id === 'boss') return;
   const rec = (s.sources[id] ||= { right: 0, wrong: 0 });
@@ -190,7 +196,9 @@ export function pushNews(s, text, tone = 'info', sym = null, src = null) {
 
 // Events the player can currently see ahead of time, given their Intel skills.
 export function visibleWhispers(s) {
-  const insider = INSIDER_LEAD[s.skills?.insider || 0] + 8 * boon(s, 'tipster');
+  const baseInsider = INSIDER_LEAD[s.skills?.insider || 0];
+  const bonus = (baseInsider > 0 || boon(s, 'tipster') > 0 || boon(s, 'wiretap') > 0) ? rumorLeadBonus(s) : 0;
+  const insider = baseInsider + 8 * boon(s, 'tipster') + 12 * boon(s, 'wiretap') + bonus;
   const rugdar = s.skills?.rugdar ? RUGDAR_LEAD : 0;
   if (!insider && !rugdar) return [];
   const list = s.events
@@ -214,7 +222,7 @@ export function shill(s, sym) {
     setRegime(a, -a.vol * 1.2, 20, 1.5);
     pushNews(s, `Your 14 burner accounts shilling $${sym} got exposed. Everyone is dumping.`, 'bad', sym);
   } else {
-    const boost = lord ? 1.5 : 1;
+    const boost = (lord ? 1.5 : 1) * shillMomMul(s);
     setRegime(a, a.vol * prand(1.0, 1.8) * boost, prandInt(15, 25), 1.5);
     pushNews(s, `"$${sym} is the next 100x" trends after a suspicious number of identical posts.`, 'good', sym);
   }

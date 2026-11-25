@@ -74,6 +74,16 @@ function setModifiers(on) {
   openModal('intro');
 }
 
+function setArchetype(id) {
+  if (!G.s || G.s.t > 0 || G.s.dailyRun || G.s.over) return;
+  G.meta.lastArchetype = id;
+  saveMeta(G.meta);
+  G.s = newRun(G.meta, { seed: G.s.seed, archetype: id });
+  resetUI();
+  saveRun(G.s);
+  render();
+}
+
 function endRun(reason) {
   gameOver(G.s, reason); // emits gameOver → awardLegacy + modal
 }
@@ -115,6 +125,7 @@ initUI({
   newRun: startNewRun,
   startDaily,
   setModifiers,
+  setArchetype,
   endRun,
   saveMeta: () => saveMeta(G.meta),
 });

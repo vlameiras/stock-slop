@@ -1,6 +1,6 @@
-import { ACTS, ASSETS, MODIFIERS, TICKS_PER_DAY } from './data.js';
+import { ACTS, ARCHETYPES, ASSETS, MODIFIERS, TICKS_PER_DAY } from './data.js';
 import { makeAsset } from './market.js';
-import { modifier, weekDays } from './fx.js';
+import { dueMul, modifier, weekDays } from './fx.js';
 import { pick, randomSeed, withRng, hashStr } from './util.js';
 
 const RUN_KEY = 'stockslop.run.v1';
@@ -11,6 +11,7 @@ export function defaultMeta() {
   return {
     legacy: 0, perks: {}, runs: 0, seenIntro: false, best: { netWorth: 0, act: 1, level: 1 },
     modifiersOff: false, // play without run modifiers (the Daily always uses its modifier)
+    lastArchetype: 'degen',
     name: '', clientId: '', dailies: {}, // dailies: date → { status: 'active' | 'done', score, act, days, level, submitted }
   };
 }
@@ -23,10 +24,11 @@ export function loadMeta() {
 export const saveMeta = meta => localStorage.setItem(META_KEY, JSON.stringify(meta));
 
 // ---------- run ----------
-// Which modifier a seed rolls. The Daily screen uses this to preview today's modifier.
+// Which modifier / archetype a seed rolls. The Daily screen uses these to preview today's run.
 export const modifierForSeed = seed => withRng(hashStr(`${seed}:modifier`), () => pick(MODIFIERS).id);
+export const archetypeForSeed = seed => withRng(hashStr(`${seed}:archetype`), () => pick(ARCHETYPES).id);
 
-// opts: { seed, dailyDate }. The seed decides the market, the run modifier, boss targets and boon offers,
+// opts: { seed, dailyDate, archetype }. The seed decides the market, the run modifier, boss targets and boon offers,
 // so two runs with the same seed see the same world (that's the Daily run).
 export function newRun(meta, opts = {}) {
   // Daily runs disable Legacy perks so everyone competes on the exact same footing.
@@ -36,14 +38,22 @@ export function newRun(meta, opts = {}) {
   const noMod = !opts.dailyDate && meta.modifiersOff; // modifiers are optional, except in the shared Daily run
   const modId = noMod ? null : modifierForSeed(seed);
   const m = MODIFIERS.find(x => x.id === modId) || {};
+  const rawArch = opts.dailyDate
+    ? archetypeForSeed(seed)
+    : (opts.archetype ?? meta.lastArchetype ?? 'degen');
+  const arch = ARCHETYPES.find(x => x.id === rawArch) || ARCHETYPES[0];
   const skills = { leverage: perk('headstart') };
   for (const [id, r] of Object.entries(m.startSkills || {})) skills[id] = Math.max(skills[id] || 0, r);
-  const cash = Math.round((a.loan + 250 * perk('trustfund')) * (m.cashMul ?? 1));
+  for (const [id, r] of Object.entries(arch.startSkills || {})) skills[id] = Math.max(skills[id] || 0, r);
+  const boons = {};
+  for (const [id, r] of Object.entries(arch.startBoons || {})) boons[id] = (boons[id] || 0) + r;
+  const cash = Math.round((a.loan + 250 * perk('trustfund')) * (m.cashMul ?? 1) * (arch.cashMul ?? 1));
   const s = {
     v: 2,
     seed,
     rng: hashStr(`${seed}:world`),
     modifier: modId,
+    archetype: arch.id,
     dailyRun: opts.dailyDate || null,
     mood: { name: 'normal', ticks: 90 },
     t: 0,
@@ -52,17 +62,19 @@ export function newRun(meta, opts = {}) {
     debt: a.debt,
     weeklyDue: 0,
     paidThisWeek: 0,
+    earlyPayClaimed: false,
     deadlineDay: 1,
     weekInAct: 1,
     extensionUsed: false,
     strikes: 0,
-    maxStrikes: Math.max(1, 3 + perk('thickskull') + (m.strikeAdj || 0)),
+    maxStrikes: Math.max(2, 3 + perk('thickskull') + (m.strikeAdj || 0) + (arch.strikeAdj || 0)),
     xp: 0,
     level: 1,
     skillPoints: perk('connections') + (m.startSP || 0),
     skills,
-    xpMult: (1 + 0.15 * perk('mentor')) * (m.xpMul ?? 1),
-    boons: {},
+    milestones: {},
+    xpMult: (1 + 0.15 * perk('mentor')) * (m.xpMul ?? 1) * (arch.xpMul ?? 1),
+    boons,
     boonQueue: [],   // pending boon offers: [{ src: 'week' | 'boss' | 'act' }]
     boonOffer: null, // the offer currently on the table: { src, ids }
     boonRolls: 0,
@@ -77,13 +89,13 @@ export function newRun(meta, opts = {}) {
     pawned: {},
     daily: { payday: 0, shill: 0, houseSpin: 0, freeUsed: false, casinoXp: 0 },
     casinoBoost: 0,
-    stats: { trades: 0, wins: 0, losses: 0, liquidations: 0, realized: 0, peakNetWorth: cash - a.debt, actsCleared: 0, casinoNet: 0, biggestWin: 0, bossesBeaten: 0 },
+    stats: { trades: 0, wins: 0, losses: 0, liquidations: 0, realized: 0, peakNetWorth: cash - a.debt, actsCleared: 0, casinoNet: 0, biggestWin: 0, bossesBeaten: 0, boonEarned: {} },
     selected: 'SLOP',
     over: false,
     won: false,
   };
   s.deadlineDay = 1 + weekDays(s);
-  s.weeklyDue = Math.round(a.debt * a.due * (m.dueMul ?? 1));
+  s.weeklyDue = Math.round(a.debt * a.due * dueMul(s));
   addAssetsForAct(s);
   return s;
 }
@@ -93,15 +105,19 @@ export function migrate(s) {
   s.seed ??= randomSeed();
   s.rng ??= hashStr(`${s.seed}:world`);
   s.modifier ??= null;
+  s.archetype ??= 'degen';
   s.dailyRun ??= null;
   s.boons ||= {};
   s.boonQueue ||= [];
   s.boonOffer ??= null;
+  if (s.boonOffer) s.boonOffer.rerolls ??= 0;
   s.boonRolls ||= 0;
   s.sources ||= {};
   s.boss ??= null;
   s.bossDone ||= {};
   s.weekInAct ||= 1;
+  s.earlyPayClaimed ??= false;
+  s.milestones ||= {};
   s.daily ||= {};
   s.daily.payday ??= 0;
   s.daily.shill ??= 0;
@@ -111,6 +127,7 @@ export function migrate(s) {
   s.casinoBoost ||= 0;
   s.stats ||= {};
   s.stats.bossesBeaten ||= 0;
+  s.stats.boonEarned ||= {};
   return s;
 }
 

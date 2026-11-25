@@ -3,8 +3,8 @@ import { beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { resetStorage, makeRun, stepTicks, withFixedRandom } from './helpers.js';
-import { ACTS, MODIFIERS, TICKS_PER_DAY } from '../public/js/data.js';
-import { addAssetsForAct, defaultMeta, loadRun, modifierForSeed, newRun, saveRun } from '../public/js/state.js';
+import { ACTS, ARCHETYPES, MODIFIERS, TICKS_PER_DAY } from '../public/js/data.js';
+import { addAssetsForAct, archetypeForSeed, defaultMeta, loadRun, modifierForSeed, newRun, saveRun } from '../public/js/state.js';
 import { maybeStartBoss } from '../public/js/boss.js';
 import { currentOffer, queueBoon, takeBoon } from '../public/js/boons.js';
 import { coinFlip, shill, spinSlots } from '../public/js/economy.js';
@@ -99,14 +99,20 @@ describe('PRNG determinism & stream isolation', () => {
     const dailyRun = newRun(meta, { seed: d1, dailyDate: '2026-11-24' });
     const modId = modifierForSeed(d1);
     const mod = MODIFIERS.find(m => m.id === modId);
+    const archId = archetypeForSeed(d1);
+    const arch = ARCHETYPES.find(a => a.id === archId);
 
     assert.equal(dailyRun.dailyRun, '2026-11-24');
     assert.equal(dailyRun.modifier, modId);
-    assert.equal(dailyRun.cash, Math.round(ACTS[0].loan * (mod.cashMul ?? 1)));
+    assert.equal(dailyRun.archetype, archId);
+    assert.equal(dailyRun.cash, Math.round(ACTS[0].loan * (mod.cashMul ?? 1) * (arch.cashMul ?? 1)));
     assert.equal(dailyRun.skillPoints, mod.startSP || 0);
-    assert.equal(dailyRun.skills.leverage || 0, mod.startSkills?.leverage || 0);
-    assert.equal(dailyRun.maxStrikes, Math.max(1, 3 + (mod.strikeAdj || 0)));
-    assert.equal(dailyRun.xpMult, mod.xpMul ?? 1);
+    assert.equal(
+      dailyRun.skills.leverage || 0,
+      Math.max(mod.startSkills?.leverage || 0, arch.startSkills?.leverage || 0),
+    );
+    assert.equal(dailyRun.maxStrikes, Math.max(2, 3 + (mod.strikeAdj || 0) + (arch.strikeAdj || 0)));
+    assert.equal(dailyRun.xpMult, (mod.xpMul ?? 1) * (arch.xpMul ?? 1));
   });
 
   it('mid-run save/reload produces identical future prices, events, mood, and rng as an uninterrupted run', () => {
@@ -168,6 +174,7 @@ describe('PRNG determinism & stream isolation', () => {
     assert.equal(typeof loaded.seed, 'number');
     assert.equal(typeof loaded.rng, 'number');
     assert.equal(loaded.modifier, null);
+    assert.equal(loaded.archetype, 'degen');
     assert.equal(loaded.dailyRun, null);
     assert.deepEqual(loaded.boons, {});
     assert.deepEqual(loaded.boonQueue, []);
@@ -177,8 +184,19 @@ describe('PRNG determinism & stream isolation', () => {
     assert.equal(loaded.boss, null);
     assert.deepEqual(loaded.bossDone, {});
     assert.equal(loaded.weekInAct, 1);
+    assert.equal(loaded.earlyPayClaimed, false);
+    assert.deepEqual(loaded.milestones, {});
     assert.equal(loaded.casinoBoost, 0);
     assert.equal(loaded.stats.bossesBeaten, 0);
+    assert.deepEqual(loaded.stats.boonEarned, {});
+
+    // Migrating a snapshot with an older boonOffer lacking `rerolls`
+    localStorage.setItem('stockslop.run.v1', JSON.stringify({
+      ...legacyV2,
+      boonOffer: { src: 'week', ids: ['windfall', 'freeday', 'xpboost'] },
+    }));
+    const withOffer = loadRun();
+    assert.equal(withOffer.boonOffer.rerolls, 0);
   });
 
   it('coinFlip and spinSlots never perturb world rng, mood, events, or any asset prices', () => {

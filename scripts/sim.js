@@ -109,16 +109,18 @@ const REACTIVE_BOON_SCORES = {
   marginmate: 84, bearpass: 82, trailing: 80, nepo: 78, windfall: 75,
   haircut: 74, xpboost: 70, rugsurfer: 68, bloodmoney: 65, thickskull: 64, grace: 62,
   gig: 60, taxwriteoff: 55, factcheck: 52, tipster: 50, highroller: 45, shilllord: 40, botfarm: 35,
+  insiderkickback: 66, nakedshort: 42, diamondhands: 38, bloodpact: 28, doubleornothing: 20, wiretap: 18, ponzi: 15,
 };
 const SMART_BOON_SCORES = {
   ...REACTIVE_BOON_SCORES,
   tipster: 105, factcheck: 98, rugsurfer: 96, carry: 95, vulture: 94, trailing: 92,
-  freeday: 90, marginmate: 88, secondwind: 86,
+  freeday: 90, marginmate: 88, secondwind: 86, wiretap: 82, insiderkickback: 78, nakedshort: 72,
 };
 const DEGEN_BOON_SCORES = {
   ...REACTIVE_BOON_SCORES,
   marginmate: 105, highroller: 100, secondwind: 98, bloodmoney: 95, shilllord: 92,
   botfarm: 90, rugsurfer: 88, carry: 85, taxwriteoff: 82, windfall: 80,
+  bloodpact: 84, nakedshort: 78, doubleornothing: 76, diamondhands: 70, ponzi: 62, insiderkickback: 60,
 };
 
 const SKILL_ORDER_REACTIVE = ['leverage', 'fees', 'short', 'chartist', 'insider', 'seatbelt', 'sidehustle', 'charm', 'extension', 'luck', 'shill', 'rugdar'];

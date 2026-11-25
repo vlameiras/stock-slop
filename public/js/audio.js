@@ -33,6 +33,11 @@ export function initAudio() {
     else if (/Closed .*: \+/.test(msg)) play('win');
     else if (/LIQUIDATED/.test(msg)) play('liquid');
   });
+  bus.on('tradeClosed', d => {
+    if (d && !['liquidated', 'rescued', 'rugsurf'].includes(d.reason) && d.finalPnl >= 0 && d.items?.length) {
+      play('win');
+    }
+  });
   bus.on('bigWin', () => play('win'));
   bus.on('strike', () => play('strike'));
   bus.on('bossStart', () => play('boss'));
