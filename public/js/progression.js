@@ -5,15 +5,17 @@ import { boon, modifier } from './fx.js';
 
 export const xpNeeded = level => Math.round(70 * Math.pow(level, 1.42));
 
-export function gainXP(s, amount) {
+export function gainXP(s, amount, source = null) {
   if (amount <= 0) return;
-  s.xp += amount * s.xpMult * (1 + 0.2 * boon(s, 'xpboost'));
+  const gained = amount * s.xpMult * (1 + 0.2 * boon(s, 'xpboost'));
+  s.xp += gained;
+  bus.emit('xpGained', { amount: gained, source });
   while (s.xp >= xpNeeded(s.level)) {
     s.xp -= xpNeeded(s.level);
     s.level++;
     s.skillPoints++;
     toast(`⭐ LEVEL ${s.level}! +1 skill point`, 'level');
-    bus.emit('levelUp', s.level);
+    bus.emit('levelUp', { level: s.level });
   }
 }
 
