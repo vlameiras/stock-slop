@@ -1,6 +1,7 @@
 // Run-wide effects: boons + the run modifier + archetype + act passive + active boss week, combined in one place.
-// Only imports data.js so market/trading/economy/state can all use it without import cycles.
-import { ACTS, ARCHETYPES, BOSSES, MODIFIERS, WEEK_DAYS } from './data.js';
+// Only imports data.js and util.js so market/trading/economy/state can all use it without import cycles.
+import { ACTS, ARCHETYPES, BOSSES, MODIFIERS, SECTOR_NAMES, TICKS_PER_DAY, WEEK_DAYS } from './data.js';
+import { fill, hashStr, pick, withRng } from './util.js';
 
 export const boon = (s, id) => s.boons?.[id] || 0;
 export const modifier = s => MODIFIERS.find(m => m.id === s.modifier) || {};
@@ -94,3 +95,54 @@ export const fakeShift = (s, src = null) =>
   + tempSum(s, 'fakeAdd') + (src ? sourceFakeAdj(s, src) : 0);
 export const moodSpeed = s => actPassive(s).moodSpeed ?? 1;
 export const idleCashFee = s => actPassive(s).cashFee ?? 0;
+
+export function bossStepDays(s, def) {
+  const wDays = weekDays(s);
+  if (wDays >= WEEK_DAYS) return def.script.map(step => step.day);
+  const maxDay = Math.max(1, wDays - 1);
+  const days = def.script.map(step =>
+    Math.min(maxDay, Math.max(1, Math.round((step.day / (WEEK_DAYS - 1)) * maxDay)))
+  );
+  for (let i = 1; i < days.length; i++) {
+    if (days[i] <= days[i - 1]) days[i] = Math.min(maxDay, days[i - 1] + 1);
+  }
+  for (let i = days.length - 2; i >= 0; i--) {
+    if (days[i] >= days[i + 1]) days[i] = Math.max(1, days[i + 1] - 1);
+  }
+  return days;
+}
+
+function pickBossTarget(s, target, prev) {
+  if (!target) return null;
+  if (target === 'prev' && prev) return prev;
+  const assets = s.assets || [];
+  if (!assets.length) return null;
+  const pool = assets.filter(a => target === 'any' || target === 'prev' || a.kind === target);
+  return pick(pool.length ? pool : assets);
+}
+
+export function buildBossSteps(s, actIdx, startT) {
+  const def = BOSSES[actIdx];
+  if (!def) return [];
+  const days = bossStepDays(s, def);
+  // Targets are rolled from the run seed, so a Daily run has the same boss targets for everyone.
+  return withRng(hashStr(`${s.seed}:boss:${actIdx}`), () => {
+    let prev = null;
+    return def.script.map((step, idx) => {
+      const d = days[idx];
+      const a = pickBossTarget(s, step.target, prev);
+      prev = a;
+      const text = (a ? fill(step.text, a) : step.text).replaceAll('{sector}', SECTOR_NAMES[step.sector] || '');
+      return {
+        day: d,
+        fireAt: startT + d * TICKS_PER_DAY,
+        type: step.type,
+        hint: step.hint,
+        sym: a?.sym ?? null,
+        sector: step.sector ?? null,
+        text,
+        fired: false,
+      };
+    });
+  });
+}

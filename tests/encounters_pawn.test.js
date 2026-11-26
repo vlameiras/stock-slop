@@ -262,7 +262,9 @@ describe('Mid-run Dilemma Encounters & Persistent Pawn Shop (Issue #9)', () => {
     assert.equal(buyBackCost(s, 'dignity'), 0);
     assert.equal(buyBackPawn(s, 'dignity'), false);
 
-    // Persist across clearAct to Act 2 (scale = 12)
+    // Persist across clearAct to Act 2 (scale = 12): 1st pay triggers Final Stand Boss Week, 2nd clears act
+    payDebt(s, s.debt);
+    assert.ok(s.boss !== null && s.boss.act === 0);
     payDebt(s, s.debt);
     assert.equal(s.actIdx, 1);
     assert.equal(s.pawned.ring, true);

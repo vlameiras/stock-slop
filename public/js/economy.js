@@ -1,5 +1,5 @@
 // Debt, deadlines, acts, desperate measures, casino.
-import { ACTS, PAWNABLES, SHAMELESS_LINES, VOICES } from './data.js';
+import { ACTS, BOSSES, PAWNABLES, SHAMELESS_LINES, VOICES } from './data.js';
 import { act, addAssetsForAct, day, daysUntilDeadline, dueRemaining, netWorth, scale, skill } from './state.js';
 import { gainXP, grantMilestone } from './progression.js';
 import { shill as doShill, pushNews } from './market.js';
@@ -7,7 +7,7 @@ import {
   addBoonEarned, boon, coinFlipLuckMul, dueMul, highRollerWinMul, houseSpinMul,
   idleCashFee, interestMul, isShameless, paydayDebtMul, shillXpBonus, sideHustleMul, tempShillBonus, weekDays,
 } from './fx.js';
-import { endBoss, maybeStartBoss } from './boss.js';
+import { BOSS_FINAL_STAND_FRAC, endBoss, maybeStartBoss, startBoss } from './boss.js';
 import { queueBoon } from './boons.js';
 import { pruneTempFx, queueEncounter, shouldTriggerEncounter } from './encounters.js';
 import { bus, toast, fmtMoney, pchance, ppick } from './util.js';
@@ -60,6 +60,7 @@ export function onNewDay(s) {
   const d = day(s);
   if (d >= s.deadlineDay) resolveDeadline(s);
   else {
+    maybeStartBoss(s);
     if (s.deadlineDay - d === 1 && dueRemaining(s) > 0) {
       toast(`⚠️ ${act(s).creditor} wants ${fmtMoney(dueRemaining(s))} by TOMORROW`, 'warn');
       say(s, 'warn', { due: fmtMoney(dueRemaining(s)) });
@@ -71,7 +72,7 @@ export function onNewDay(s) {
   }
 }
 
-function startWeek(s) {
+function startWeek(s, opts = {}) {
   s.weekInAct++;
   s.weekStartDay = day(s);
   s.encounteredThisWeek = false;
@@ -80,67 +81,108 @@ function startWeek(s) {
   s.earlyPayClaimed = false;
   s.weeklyDue = Math.round(s.debt * act(s).due * dueMul(s));
   s.extensionUsed = false;
-  maybeStartBoss(s);
+  maybeStartBoss(s, opts);
 }
 
 function resolveDeadline(s) {
   const owed = dueRemaining(s);
   const bossWeek = !!s.boss;
+  const needsBoss = !bossWeek && !s.bossDone?.[s.actIdx] && !!BOSSES[s.actIdx] && !s.won;
+  const climaxKeep = needsBoss ? Math.min(s.debt, Math.max(1, Math.round(act(s).debt * BOSS_FINAL_STAND_FRAC))) : 0;
+  const climaxHold = needsBoss && s.debt - owed <= 0.01;
+  const collect = climaxHold ? Math.max(0, s.debt - climaxKeep) : owed;
   let paid = true;
-  if (owed <= 0) {
+  if (climaxHold && collect <= 0) {
+    gainXP(s, 35);
+    toast(`⚔️ ${act(s).creditor}'s Final Stand! ${fmtMoney(s.debt)} held for Boss Week.`, 'warn');
+    say(s, 'paid');
+  } else if (owed <= 0) {
     gainXP(s, 35);
     toast(`${act(s).face} ${act(s).creditor} nods approvingly. +35 XP`, 'good');
     say(s, 'paid');
-  } else if (s.cash >= owed) {
-    s.cash -= owed;
-    s.debt -= owed;
+  } else if (s.cash >= collect) {
+    s.cash -= collect;
+    s.debt -= collect;
     gainXP(s, 20);
     grantMilestone(s, 'firstPayment', 20, 'First weekly payment');
-    toast(`${act(s).face} ${act(s).creditor} collected ${fmtMoney(owed)} from your wallet.`, 'warn');
-    say(s, 'collected', { due: fmtMoney(owed) });
+    if (climaxHold) {
+      toast(`⚔️ ${act(s).creditor}'s Final Stand! Collected ${fmtMoney(collect)} — ${fmtMoney(s.debt)} held for Boss Week.`, 'warn');
+    } else {
+      toast(`${act(s).face} ${act(s).creditor} collected ${fmtMoney(collect)} from your wallet.`, 'warn');
+    }
+    say(s, 'collected', { due: fmtMoney(collect) });
   } else {
     paid = false;
     // can't pay: they take everything, add a penalty, and you get a strike
     const taken = s.cash;
     s.debt -= taken;
     s.cash = 0;
-    const penalty = (owed - taken) * 0.25;
+    const penalty = (collect - taken) * 0.25;
     s.debt += penalty;
     s.strikes += boon(s, 'wiretap') > 0 ? 2 : 1;
     bus.emit('shake');
     bus.emit('strike', { taken, penalty, threat: act(s).threat, line: say(s, 'strike') });
     if (s.strikes >= s.maxStrikes) return gameOver(s, `${act(s).creditor}'s patience has run out. So have your fingers.`);
   }
-  if (s.debt <= 0.01 && !s.won) {
+  if (s.debt <= 0.01 && !s.won && !needsBoss) {
     if (!paid) endBoss(s, false);
     return clearAct(s);
   }
   endBoss(s, paid);
   if (paid) queueBoon(s, bossWeek ? 'boss' : 'week');
-  startWeek(s);
+  startWeek(s, { fromPay: climaxHold && paid });
+  if (climaxHold && !s.boss && !s.bossDone?.[s.actIdx] && BOSSES[s.actIdx]) {
+    startBoss(s, BOSSES[s.actIdx], { fromPay: paid });
+  }
+}
+
+export function finalStandFloor(s) {
+  if (s.won || s.boss || s.bossDone?.[s.actIdx] || !BOSSES[s.actIdx]) return 0;
+  return Math.min(s.debt, Math.max(1, Math.round(act(s).debt * BOSS_FINAL_STAND_FRAC), dueRemaining(s)));
 }
 
 export function payDebt(s, amount) {
   amount = Math.min(amount, s.cash, s.debt);
   if (!(amount > 0)) return;
-  const wasDue = dueRemaining(s) > 0;
-  s.cash -= amount;
-  s.debt -= amount;
-  s.paidThisWeek += amount;
-  if (wasDue && dueRemaining(s) <= 0) {
-    grantMilestone(s, 'firstPayment', 20, 'First weekly payment');
-    if (!s.earlyPayClaimed && daysUntilDeadline(s) >= 2) {
-      s.earlyPayClaimed = true;
-      gainXP(s, 15);
-      toast('⚡ Early payment bonus! +15 XP', 'good');
+  const floor = finalStandFloor(s);
+  let triggeredFinalStand = false;
+  if (floor > 0 && s.debt - amount <= 0.01) {
+    amount = Math.max(0, s.debt - floor);
+    triggeredFinalStand = true;
+  }
+  if (amount > 0) {
+    const wasDue = dueRemaining(s) > 0;
+    s.cash -= amount;
+    s.debt -= amount;
+    s.paidThisWeek += amount;
+    if (wasDue && dueRemaining(s) <= 0) {
+      grantMilestone(s, 'firstPayment', 20, 'First weekly payment');
+      if (!s.earlyPayClaimed && daysUntilDeadline(s) >= 2) {
+        s.earlyPayClaimed = true;
+        gainXP(s, 15);
+        toast('⚡ Early payment bonus! +15 XP', 'good');
+      }
     }
   }
-  if (s.debt <= 0.01) clearAct(s);
+  if (triggeredFinalStand) {
+    if (!s.boss && !s.bossDone?.[s.actIdx] && BOSSES[s.actIdx]) {
+      startBoss(s, BOSSES[s.actIdx], { fromPay: true });
+    }
+    toast(`⚠️ ${act(s).creditor} refuses full payoff yet — Final Showdown triggered!`, 'warn');
+    return;
+  }
+  if (s.debt <= 0.01) {
+    clearAct(s);
+    return;
+  }
+  maybeStartBoss(s, { fromPay: true });
 }
 
 function clearAct(s) {
   if (s.won) return;
   const wasBoss = !!s.boss;
+  const bossActIdx = wasBoss ? s.boss.act : null;
+  const bossDefeated = wasBoss ? BOSSES[bossActIdx] : null;
   if (wasBoss) endBoss(s, true);
   s.debt = 0;
   updatePeak(s); // the brief moment you are debt-free counts
@@ -165,7 +207,7 @@ function clearAct(s) {
   queueBoon(s, 'act');
   startWeek(s);
   pushNews(s, `${prev.creditor} has been paid in full. ${next.creditor} enters the chat.`, 'good');
-  bus.emit('actCleared', { prev, next });
+  bus.emit('actCleared', { prev, next, bossDefeated, bossActIdx });
 }
 
 export function gameOver(s, reason) {
