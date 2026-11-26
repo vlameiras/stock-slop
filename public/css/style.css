@@ -534,6 +534,90 @@ body.flash-bad::after {
 }
 body.paused main { filter: saturate(0.4) brightness(0.8); }
 
+#juice-layer {
+  position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 25;
+}
+.juice-pop {
+  position: fixed; pointer-events: none; transform: translate(-50%, 0);
+  font: 800 13px/1 var(--mono); white-space: nowrap;
+  padding: 3px 8px; border-radius: 6px;
+  background: rgba(15, 15, 23, 0.88); border: 1px solid var(--line);
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+  animation: juice-float 0.95s ease-out forwards;
+}
+.juice-pop.good { color: var(--up); border-color: rgba(61, 255, 139, 0.55); }
+.juice-pop.bad { color: var(--down); border-color: rgba(255, 77, 109, 0.55); }
+.juice-pop.debt { color: var(--amber); border-color: rgba(255, 176, 32, 0.55); }
+.juice-pop.xp { color: var(--violet); border-color: rgba(180, 107, 255, 0.55); }
+.juice-pop.level { color: var(--gold); border-color: var(--gold); background: rgba(29, 21, 48, 0.94); }
+.juice-pop.boon { color: var(--gold); border-color: rgba(255, 204, 51, 0.6); font-size: 11px; }
+
+.juice-stamp {
+  position: fixed; pointer-events: none; transform: translate(-50%, -50%) rotate(-5deg);
+  font: 22px/1.1 var(--display); letter-spacing: 0.04em; white-space: nowrap;
+  padding: 10px 18px; border-radius: 10px;
+  background: rgba(12, 8, 16, 0.92); border: 3px solid var(--down); color: var(--down);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.75);
+  animation: juice-stamp-in 0.35s cubic-bezier(0.2, 1.4, 0.4, 1) forwards;
+}
+.juice-stamp.rug.held { border-color: var(--gold); box-shadow: 0 0 28px rgba(255, 77, 109, 0.65); }
+.juice-stamp.strike { border-color: var(--amber); color: var(--amber); }
+
+.juice-vignette.rug {
+  position: fixed; inset: 0; pointer-events: none;
+  box-shadow: inset 0 0 90px rgba(255, 77, 109, 0.55);
+  animation: juice-vignette 1.2s ease-out forwards;
+}
+
+#center.rug-crash {
+  border-color: var(--down);
+  box-shadow: inset 0 0 28px rgba(255, 77, 109, 0.28), 0 0 18px rgba(255, 77, 109, 0.25);
+}
+
+.juice-confetti {
+  position: fixed; pointer-events: none; width: 7px; height: 7px; border-radius: 2px;
+  animation: juice-confetti-fall 1.1s cubic-bezier(0.15, 0.85, 0.35, 1) forwards;
+}
+
+.streak-pill {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 10px; border-radius: 999px;
+  font: 800 11px/1.2 var(--mono); letter-spacing: 0.06em;
+  border: 1px solid var(--amber); color: var(--gold);
+  background: rgba(255, 176, 32, 0.14);
+}
+.streak-pill[hidden] { display: none; }
+.streak-pill.tier-2 { border-color: var(--gold); background: rgba(255, 204, 51, 0.2); box-shadow: 0 0 12px rgba(255, 204, 51, 0.25); }
+.streak-pill.tier-3 { border-color: var(--down); color: #fff; background: linear-gradient(90deg, rgba(255, 77, 109, 0.4), rgba(255, 204, 51, 0.35)); box-shadow: 0 0 16px rgba(255, 77, 109, 0.45); }
+
+#hud-chips.boon-proc-pulse .chip-boons {
+  border-color: var(--gold) !important;
+  box-shadow: 0 0 14px rgba(255, 204, 51, 0.55);
+  animation: juice-chip-pulse 0.5s ease-out;
+}
+
+@keyframes juice-float {
+  0% { opacity: 0; transform: translate(-50%, 4px) scale(0.92); }
+  18% { opacity: 1; transform: translate(-50%, -6px) scale(1.04); }
+  100% { opacity: 0; transform: translate(-50%, -44px) scale(0.98); }
+}
+@keyframes juice-stamp-in {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(1.45) rotate(-8deg); }
+  100% { opacity: 1; transform: translate(-50%, -50%) scale(1) rotate(-5deg); }
+}
+@keyframes juice-vignette {
+  0% { opacity: 0; }
+  20% { opacity: 1; }
+  100% { opacity: 0; }
+}
+@keyframes juice-confetti-fall {
+  0% { opacity: 1; transform: translate(0, 0) rotate(0deg); }
+  100% { opacity: 0; transform: translate(var(--dx, 0px), var(--dy, 80px)) rotate(var(--rot, 180deg)); }
+}
+@keyframes juice-chip-pulse {
+  50% { transform: scale(1.08); }
+}
+
 @keyframes pulse { 50% { opacity: 0.55; } }
 @keyframes glow { 50% { background: rgba(255, 204, 51, 0.12); border-color: var(--gold); } }
 @keyframes slidein { from { opacity: 0; transform: translateY(-6px); } }
@@ -551,7 +635,9 @@ body.paused main { filter: saturate(0.4) brightness(0.8); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::after { animation: none !important; transition: none !important; }
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  .juice-confetti { display: none !important; }
+  body.flash::after, body.flash-bad::after, .juice-vignette { display: none !important; }
 }
 @media (max-width: 1100px) {
   main { grid-template-columns: 240px 1fr; }

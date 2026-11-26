@@ -89,7 +89,10 @@ export function openPosition(s, sym, side, margin, lev, opts = {}) {
     if (normalFee > 0) addBoonEarned(s, 'insiderkickback', normalFee);
   } else if (fee === 0 && normalFee > 0) {
     (s.daily ||= {}).freeUsed = true;
-    if (boon(s, 'freeday') > 0) addBoonEarned(s, 'freeday', normalFee);
+    if (boon(s, 'freeday') > 0) {
+      addBoonEarned(s, 'freeday', normalFee);
+      bus.emit('boonProc', { id: 'freeday', label: 'Comp Account', amount: normalFee });
+    }
   }
   const allIn = s.cash > 0 && (margin + fee >= s.cash * 0.75 - eps);
   s.cash = Math.max(0, s.cash - margin - fee);
@@ -183,7 +186,10 @@ function settleSlice(s, p, sliceMargin, sliceQty, price, reason) {
   s.stats.realized += pnl;
 
   for (const item of items) {
-    if (item.boonId) addBoonEarned(s, item.boonId, item.amt);
+    if (item.boonId) {
+      addBoonEarned(s, item.boonId, item.amt);
+      if (item.amt > 0) bus.emit('boonProc', { id: item.boonId, label: item.name, amount: item.amt });
+    }
   }
   if (!free && boon(s, 'insiderkickback') > 0) {
     const savedCloseFee = sliceQty * price * baseFeeRate(s, p.side);
@@ -207,8 +213,10 @@ function settleSlice(s, p, sliceMargin, sliceQty, price, reason) {
     }
   } else if (reason === 'rescued') {
     addBoonEarned(s, 'secondwind', payout);
+    bus.emit('boonProc', { id: 'secondwind', label: 'Second Wind', amount: payout });
   } else if (reason === 'rugsurf') {
     addBoonEarned(s, 'rugsurfer', payout);
+    bus.emit('boonProc', { id: 'rugsurfer', label: 'Rug Surfer', amount: payout });
   }
 
   // Loss Harvester boon: losing trades shave debt and grant bonus XP.
@@ -221,6 +229,7 @@ function settleSlice(s, p, sliceMargin, sliceQty, price, reason) {
       addBoonEarned(s, 'taxwriteoff', cut);
     }
     gainXP(s, Math.min(20, Math.max(2, Math.round((loss / act(s).debt) * 90 * stacks))));
+    bus.emit('boonProc', { id: 'taxwriteoff', label: 'Loss Harvester', amount: cut });
   }
 
   return { basePayout, basePnl, items, payout, pnl, penaltyDebt, wipedCash };
@@ -248,6 +257,7 @@ export function closePosition(s, id, reason = 'manual') {
   if (reason === 'liquidated') {
     s.stats.liquidations++;
     s.stats.losses++;
+    s.stats.winStreak = 0;
     gainXP(s, 10 * xpMul); // pain is a great teacher
     const extra = [
       penaltyDebt > 0 ? `+${fmtMoney(penaltyDebt)} pact debt` : '',
@@ -258,14 +268,20 @@ export function closePosition(s, id, reason = 'manual') {
   } else if (reason === 'rescued') {
     s.stats.liquidations++;
     s.stats.losses++;
+    s.stats.winStreak = 0;
     gainXP(s, 10 * xpMul);
     toast(`🩹 Second Wind! ${p.sym} would have liquidated. You kept ${fmtMoney(payout)}.`, 'warn');
   } else if (reason === 'rugsurf') {
     s.stats.losses++;
+    s.stats.winStreak = 0;
     gainXP(s, 12 * xpMul);
     toast(`🏄 Rug Surfer! Bailed out of ${p.sym} rug pull with ${fmtMoney(payout)}.`, 'warn');
   } else if (pnl >= 0) {
     s.stats.wins++;
+    if (pnl > 0) {
+      s.stats.winStreak = (s.stats.winStreak || 0) + 1;
+      s.stats.bestStreak = Math.max(s.stats.bestStreak || 0, s.stats.winStreak);
+    }
     s.stats.biggestWin = Math.max(s.stats.biggestWin, pnl);
     gainXP(s, profitXP(s, pnl) * xpMul);
     grantMilestone(s, 'firstWin', 15, 'First winning trade');
@@ -279,6 +295,7 @@ export function closePosition(s, id, reason = 'manual') {
     if (pnl > p.margin) bus.emit('bigWin');
   } else {
     s.stats.losses++;
+    s.stats.winStreak = 0;
     gainXP(s, 1 * xpMul);
     const msg = reason === 'tp'
       ? `🎯 Take-profit hit on $${p.sym}: ${fmtMoney(pnl, { sign: true })}`
@@ -288,11 +305,14 @@ export function closePosition(s, id, reason = 'manual') {
     toast(msg, 'bad');
   }
 
+  if (reason === 'trail') bus.emit('boonProc', { id: 'trailing', label: 'Trailing Stop', amount: pnl });
+
   const summary = {
     id: p.id, sym: p.sym, side: p.side, lev: p.lev,
     margin: p.margin, entry: p.entry, exit: price, reason,
     basePayout, basePnl, items, finalPnl: pnl, payout,
     penaltyDebt, wipedCash,
+    winStreak: s.stats.winStreak || 0, bestStreak: s.stats.bestStreak || 0,
   };
   bus.emit('tradeClosed', summary);
   return summary;
@@ -332,6 +352,7 @@ export function partialClosePosition(s, id, fraction = 0.5) {
     margin: sliceMargin, entry: p.entry, exit: price, reason: 'partial',
     basePayout, basePnl, items, finalPnl: pnl, payout,
     penaltyDebt: 0, wipedCash: 0,
+    winStreak: s.stats.winStreak || 0, bestStreak: s.stats.bestStreak || 0,
   };
   bus.emit('tradeClosed', summary);
   return null;

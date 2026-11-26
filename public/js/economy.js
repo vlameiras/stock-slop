@@ -132,17 +132,20 @@ export function finalStandFloor(s) {
 export function payDebt(s, amount) {
   amount = Math.min(amount, s.cash, s.debt);
   if (!(amount > 0)) return;
+  const prevDebt = s.debt;
   const floor = finalStandFloor(s);
   let triggeredFinalStand = false;
   if (floor > 0 && s.debt - amount <= 0.01) {
     amount = Math.max(0, s.debt - floor);
     triggeredFinalStand = true;
   }
-  if (amount > 0) {
+  const paid = amount;
+  if (paid > 0) {
     const wasDue = dueRemaining(s) > 0;
-    s.cash -= amount;
-    s.debt -= amount;
-    s.paidThisWeek += amount;
+    s.cash -= paid;
+    s.debt -= paid;
+    s.paidThisWeek += paid;
+    bus.emit('debtPaid', { amount: paid, pct: prevDebt > 0 ? paid / prevDebt : 0, remaining: s.debt, triggeredFinalStand });
     if (wasDue && dueRemaining(s) <= 0) {
       grantMilestone(s, 'firstPayment', 20, 'First weekly payment');
       if (!s.earlyPayClaimed && daysUntilDeadline(s) >= 2) {
@@ -319,6 +322,7 @@ export function spinSlots(s, stake, { free = false } = {}) {
     s.strikes--;
     strikeCleared = true;
     toast(`🎰 JACKPOT! The casino boss called ${act(s).creditor} and erased 1 strike.`, 'level');
+    bus.emit('strikeCleared', { strikes: s.strikes });
   }
   return { reels, payout, mult, strikeCleared, free, stake, xp };
 }

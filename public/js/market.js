@@ -210,6 +210,7 @@ function fireEvent(s, e) {
   }
   if (ASSET_TYPES.includes(e.type)) logSource(s, e.src, true);
   const isBoss = e.src === 'boss';
+  let rugMeta = null;
   switch (e.type) {
     case 'pump':
       if (a) {
@@ -234,11 +235,13 @@ function fireEvent(s, e) {
       break;
     case 'rug':
       if (a) {
+        const pre = a.price;
         a.price *= rand(0.03, 0.12);
         a.anchor = a.price * 2.5; // dead-cat bounce over the following days
         a.history[a.history.length - 1] = a.price;
         for (const p of s.positions) if (p.sym === a.sym) p.rugged = true;
         setRegime(a, -a.vol, 4, 2);
+        rugMeta = { dropPct: pre > 0 ? (pre - a.price) / pre : 0.9, held: s.positions.some(p => p.sym === a.sym) };
         pushMarker(s, a, { type: 'rug', tone: 'bad', icon: '💀', label: e.text || 'Rug Pull' });
       }
       break;
@@ -277,7 +280,7 @@ function fireEvent(s, e) {
     case 'panic': s.mood = { name: 'panic', ticks: randInt(90, 140) }; break;
   }
   pushNews(s, e.text, TONE[e.type] || 'info', e.sym, e.src);
-  if (['rug', 'moon', 'squeeze'].includes(e.type)) bus.emit('bigEvent', e);
+  if (['rug', 'moon', 'squeeze'].includes(e.type)) bus.emit('bigEvent', rugMeta ? { ...e, ...rugMeta } : e);
   resolveSourceRead(s, e);
 }
 
