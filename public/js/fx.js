@@ -9,7 +9,58 @@ export const actPassive = s => ACTS[s.actIdx]?.passive || {};
 export const bossDef = s => (s.boss ? BOSSES[s.boss.act] : null);
 export const bossFx = s => bossDef(s)?.fx || {};
 
-export const baseFeeMul = s => (modifier(s).feeMul ?? 1) * (bossFx(s).feeMul ?? 1) * (archetype(s).feeMul ?? 1);
+export const hasPawn = (s, id) => !!s?.pawned?.[id];
+export const isShameless = s => hasPawn(s, 'dignity');
+export const paydayDebtMul = s => (isShameless(s) ? 1.5 : 1.6);
+export const coinFlipLuckMul = s => (hasPawn(s, 'ring') ? 0.9 : 1);
+
+export const activeTempFx = s => (Array.isArray(s?.tempFx) ? s.tempFx : []).filter(
+  fx => fx && (fx.daysLeft == null || fx.daysLeft > 0) && (fx.uses == null || fx.uses > 0),
+);
+export const tempProd = (s, key) => activeTempFx(s).reduce(
+  (acc, fx) => (typeof fx[key] === 'number' && Number.isFinite(fx[key]) ? acc * fx[key] : acc),
+  1,
+);
+export const tempSum = (s, key) => activeTempFx(s).reduce(
+  (acc, fx) => (typeof fx[key] === 'number' && Number.isFinite(fx[key]) ? acc + fx[key] : acc),
+  0,
+);
+export const sourceFakeAdj = (s, id) => {
+  if (!id) return 0;
+  return activeTempFx(s).reduce((acc, fx) => {
+    let delta = 0;
+    if (fx.sourceId === id && typeof fx.fakeDelta === 'number' && Number.isFinite(fx.fakeDelta)) delta += fx.fakeDelta;
+    if (fx.sourceFake && typeof fx.sourceFake[id] === 'number' && Number.isFinite(fx.sourceFake[id])) delta += fx.sourceFake[id];
+    return acc + delta;
+  }, 0);
+};
+export const tempLevTiers = s => Math.max(0, Math.round(tempSum(s, 'levTiers')));
+export const tempShillBonus = s => Math.max(0, Math.round(tempSum(s, 'shillBonus')));
+export const tempLiqDebtPct = s => Math.max(0, tempSum(s, 'liqDebtPct'));
+export const activeWinBoost = s => activeTempFx(s).reduce(
+  (sum, fx) => sum + (typeof fx.nextWinBoost === 'number' && fx.nextWinBoost > 0 ? fx.nextWinBoost : 0),
+  0,
+);
+export function consumeWinBoost(s) {
+  if (!Array.isArray(s?.tempFx) || !s.tempFx.length) return 0;
+  let total = 0;
+  const kept = [];
+  for (const fx of s.tempFx) {
+    if (fx && (fx.daysLeft == null || fx.daysLeft > 0) && typeof fx.nextWinBoost === 'number' && fx.nextWinBoost > 0 && (fx.uses ?? 1) > 0) {
+      total += fx.nextWinBoost;
+      const left = (fx.uses ?? 1) - 1;
+      if (left > 0) kept.push({ ...fx, uses: left });
+    } else {
+      kept.push(fx);
+    }
+  }
+  if (total > 0) s.tempFx = kept;
+  return total;
+}
+
+export const sideHustleMul = s => (hasPawn(s, 'car') ? 0.5 : 1) * tempProd(s, 'sideHustleMul');
+
+export const baseFeeMul = s => (modifier(s).feeMul ?? 1) * (bossFx(s).feeMul ?? 1) * (archetype(s).feeMul ?? 1) * tempProd(s, 'feeMul');
 export const feeMul = s => (boon(s, 'insiderkickback') > 0 ? 0 : baseFeeMul(s));
 export const shortFeeMul = s => (archetype(s).shortFeeMul ?? 1) * (boon(s, 'nakedshort') > 0 ? 2 : 1);
 export const longProfitTax = s => archetype(s).longProfitTax ?? 0;
@@ -18,7 +69,7 @@ export const rumorLeadBonus = s => archetype(s).rumorLead ?? 0;
 export const hasSourceIntel = s => !!archetype(s).sourceIntel || (s.skills?.insider || 0) >= 2 || boon(s, 'wiretap') > 0;
 export const shillXpBonus = s => archetype(s).shillXp ?? 0;
 export const shillMomMul = s => archetype(s).shillMomMul ?? 1;
-export const houseSpinMul = s => archetype(s).houseSpinMul ?? 1;
+export const houseSpinMul = s => (archetype(s).houseSpinMul ?? 1) * (hasPawn(s, 'ring') ? 0.75 : 1) * tempProd(s, 'houseSpinMul');
 export const highRollerWinMul = s => archetype(s).highRollerWinMul ?? 1;
 
 export function addBoonEarned(s, boonId, delta) {
@@ -29,13 +80,17 @@ export function addBoonEarned(s, boonId, delta) {
 }
 
 export const interestMul = s =>
-  (modifier(s).interestMul ?? 1) * (bossFx(s).interestMul ?? 1) * (archetype(s).interestMul ?? 1) * (1 - 0.15 * boon(s, 'accountant')) * (1 + 0.4 * boon(s, 'ponzi'));
+  (modifier(s).interestMul ?? 1) * (bossFx(s).interestMul ?? 1) * (archetype(s).interestMul ?? 1)
+  * (1 - 0.15 * boon(s, 'accountant')) * (1 + 0.4 * boon(s, 'ponzi'))
+  * (hasPawn(s, 'ring') ? 1.1 : 1) * tempProd(s, 'interestMul');
 export const weekDays = s => (modifier(s).weekDays ?? WEEK_DAYS) + boon(s, 'grace');
-export const dueMul = s => (modifier(s).dueMul ?? 1) * (archetype(s).dueMul ?? 1) * Math.pow(0.9, boon(s, 'lowdue'));
+export const dueMul = s => (modifier(s).dueMul ?? 1) * (archetype(s).dueMul ?? 1) * Math.pow(0.9, boon(s, 'lowdue')) * tempProd(s, 'dueMul');
 
 // Market-wide volatility multiplier, drift, fake-rumor shift, and mood speed.
-export const worldVol = s => (modifier(s).volMul ?? 1) * (actPassive(s).volMul ?? 1) * (bossFx(s).volMul ?? 1) * (archetype(s).volMul ?? 1);
+export const worldVol = s => (modifier(s).volMul ?? 1) * (actPassive(s).volMul ?? 1) * (bossFx(s).volMul ?? 1) * (archetype(s).volMul ?? 1) * tempProd(s, 'volMul');
 export const worldDrift = s => modifier(s).drift ?? 0;
-export const fakeShift = s => (modifier(s).fakeAdd || 0) + (actPassive(s).fakeAdd || 0) - 0.1 * boon(s, 'factcheck') - 0.2 * boon(s, 'wiretap');
+export const fakeShift = (s, src = null) =>
+  (modifier(s).fakeAdd || 0) + (actPassive(s).fakeAdd || 0) - 0.1 * boon(s, 'factcheck') - 0.2 * boon(s, 'wiretap')
+  + tempSum(s, 'fakeAdd') + (src ? sourceFakeAdj(s, src) : 0);
 export const moodSpeed = s => actPassive(s).moodSpeed ?? 1;
 export const idleCashFee = s => actPassive(s).cashFee ?? 0;

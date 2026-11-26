@@ -92,12 +92,35 @@ export const PERKS = [
   { id: 'headstart',   icon: '🦾', name: 'Muscle Memory',      max: 1, cost: () => 10,       desc: 'Start every run with Leverage I' },
 ];
 
-// One-time sellables. `value` is a fraction of the current act's debt scale (debt / 10,000 × $1,000).
+// One-time sellables (persist across acts unless bought back). `value` is a fraction of the current act's debt scale (debt / 10,000 × $1,000).
 export const PAWNABLES = [
-  { id: 'ring',    icon: '💍', name: "Grandma's ring", value: 0.4, flavor: 'She would have wanted this. Probably.' },
-  { id: 'car',     icon: '🚗', name: 'Your car',       value: 1.0, flavor: 'You can take the bus. You love the bus.' },
-  { id: 'kidney',  icon: '🫘', name: 'A kidney',       value: 2.5, flavor: 'You have a spare. Had.' },
-  { id: 'dignity', icon: '🎭', name: 'Your dignity',   value: 0,   flavor: 'Worth $0. Gives 35 XP for some reason.' },
+  {
+    id: 'ring', icon: '💍', name: "Grandma's ring", value: 0.5,
+    flavor: 'She would have wanted this. Probably.',
+    curse: '+10% daily debt interest & -10% casino luck (-25% House Spin)',
+  },
+  {
+    id: 'car', icon: '🚗', name: 'Your car', value: 1.2,
+    flavor: 'You can take the bus. You love the bus.',
+    curse: 'Halves daily Side Hustle income (×0.5)',
+  },
+  {
+    id: 'kidney', icon: '🫘', name: 'A kidney', value: 3.0,
+    flavor: 'You have a spare. Had.',
+    curse: '-1 max strike (min 1) until bought back',
+  },
+  {
+    id: 'dignity', icon: '🎭', name: 'Your dignity', value: 0,
+    flavor: 'Worth $0. Grants +60 XP & "Shameless".',
+    passive: 'Shameless: +1 shill/day & -10% payday loan vig',
+  },
+];
+
+export const SHAMELESS_LINES = [
+  'You already sold your dignity. Honestly, I respect the efficiency.',
+  'No shame, no problem. My kind of borrower.',
+  'You walked in here without a shred of pride. Pull up a chair.',
+  'Dignity is bad for ROI anyway. Ask about our payday rates.',
 ];
 
 export const HEADLINES = {

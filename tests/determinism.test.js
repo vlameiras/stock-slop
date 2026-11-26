@@ -180,6 +180,15 @@ describe('PRNG determinism & stream isolation', () => {
     assert.deepEqual(loaded.boonQueue, []);
     assert.equal(loaded.boonOffer, null);
     assert.equal(loaded.boonRolls, 0);
+    assert.deepEqual(loaded.encounterQueue, []);
+    assert.equal(loaded.activeEncounter, null);
+    assert.equal(loaded.encRolls, 0);
+    assert.deepEqual(loaded.encSeen, []);
+    assert.deepEqual(loaded.tempFx, []);
+    assert.equal(loaded.encounteredThisWeek, false);
+    assert.equal(loaded.weekStartDay, 1);
+    assert.deepEqual(loaded.pawned, {});
+    assert.deepEqual(loaded.pawnMeta, {});
     assert.deepEqual(loaded.sources, {});
     assert.equal(loaded.boss, null);
     assert.deepEqual(loaded.bossDone, {});

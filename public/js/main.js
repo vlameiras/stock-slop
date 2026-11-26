@@ -100,8 +100,11 @@ function frame(now) {
   const dt = Math.min(now - last, 1000);
   last = now;
   const s = G.s;
-  // boon offers wait until nothing else is on screen
-  if (s && !s.over && !G.modal && s.boonQueue.length) openModal('boon');
+  // boon offers wait until nothing else is on screen, ahead of encounters
+  if (s && !s.over && !G.modal) {
+    if (s.boonQueue.length) openModal('boon');
+    else if (s.encounterQueue.length) openModal('encounter');
+  }
   if (s && !s.over && !G.modal && G.speed > 0) {
     acc += dt * G.speed;
     let n = 0;

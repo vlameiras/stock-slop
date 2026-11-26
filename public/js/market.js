@@ -107,7 +107,7 @@ export function sourceAccuracy(s, id) {
   if (!hasSourceIntel(s)) return null;
   const src = SOURCES[id];
   if (!src || id === 'boss') return null;
-  return 1 - clamp(src.fake + fakeShift(s), 0.02, 0.95);
+  return 1 - clamp(src.fake + fakeShift(s, id), 0.02, 0.95);
 }
 function logSource(s, id, right) {
   if (!id || id === 'boss') return;
@@ -124,7 +124,7 @@ function scheduleEvent(s) {
   // never stack two events on the same asset
   if (target && s.events.some(e => e.sym === target.sym)) return;
   const src = pickSource(type);
-  const fakeRate = clamp((SOURCES[src]?.fake ?? 0.3) + fakeShift(s), 0.02, 0.95);
+  const fakeRate = clamp((SOURCES[src]?.fake ?? 0.3) + fakeShift(s, src), 0.02, 0.95);
   const fake = ASSET_TYPES.includes(type) && chance(fakeRate);
   // confidence is a noisy hint at whether the rumor is real; real ones skew high, fakes skew low
   const conf = fake ? rand(0.15, 0.6) : rand(0.55, 0.95);
@@ -187,6 +187,23 @@ function setRegime(a, drift, ticks, volMul) {
   a.regime = { drift, ticks, volMul };
   // part of the move sticks: shift the anchor so the price doesn't fully revert
   a.anchor *= Math.exp(drift * ticks * 0.5);
+}
+
+// Non-s.rng encounter market moves: apply regime shifts & news directly without touching s.rng or s.events.
+export function applyEncounterPump(s, sym, driftMul, ticks, volMul, text, tone = 'good') {
+  const a = s.assets.find(x => x.sym === sym);
+  if (!a) return false;
+  setRegime(a, a.vol * driftMul, ticks, volMul);
+  if (text) pushNews(s, text, tone, sym);
+  return true;
+}
+
+export function applyEncounterSector(s, sector, driftMul, ticks, volMul, text, tone = 'bad') {
+  const targets = s.assets.filter(x => x.sector === sector);
+  if (!targets.length) return false;
+  for (const a of targets) setRegime(a, a.vol * driftMul, ticks, volMul);
+  if (text) pushNews(s, text, tone, null);
+  return true;
 }
 
 export function pushNews(s, text, tone = 'info', sym = null, src = null) {
