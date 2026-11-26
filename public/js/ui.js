@@ -98,7 +98,6 @@ export function initUI(h) {
       if (!half.disabled) {
         const err = partialClosePosition(G.s, Number(half.dataset.half), 0.5);
         if (typeof err === 'string') showToast(err, 'bad');
-        else if (!err) play('trade');
         render();
       }
       return;
@@ -283,12 +282,22 @@ export function render() {
 
 function renderTop(s) {
   const nw = netWorth(s);
-  $('#st-cash').textContent = fmtMoney(s.cash);
+  const cashEl = $('#st-cash');
+  if (cashEl.dataset.lerpActive === '1' && (!Number.isFinite(Number(cashEl.dataset.lerpTarget)) || Math.abs(Number(cashEl.dataset.lerpTarget) - s.cash) > 1e-6)) {
+    delete cashEl.dataset.lerpActive;
+    delete cashEl.dataset.lerpTarget;
+  }
+  if (!cashEl.dataset.lerpActive) cashEl.textContent = fmtMoney(s.cash);
   const nwEl = $('#st-nw');
   nwEl.textContent = fmtMoney(nw);
   nwEl.className = nw >= 0 ? 'up' : 'down';
   $('#st-creditor').textContent = `Owed to ${act(s).creditor}`;
-  $('#st-debt').textContent = fmtMoney(s.debt);
+  const debtEl = $('#st-debt');
+  if (debtEl.dataset.lerpActive === '1' && (!Number.isFinite(Number(debtEl.dataset.lerpTarget)) || Math.abs(Number(debtEl.dataset.lerpTarget) - s.debt) > 1e-6)) {
+    delete debtEl.dataset.lerpActive;
+    delete debtEl.dataset.lerpTarget;
+  }
+  if (!debtEl.dataset.lerpActive) debtEl.textContent = fmtMoney(s.debt);
 
   const due = dueRemaining(s);
   const left = daysUntilDeadline(s);
@@ -626,6 +635,11 @@ function showComms({ face, name, text, key }) {
 }
 
 function pulseBody(cls, ms) {
+  try {
+    const mm = (typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia.bind(window))
+      || (typeof globalThis !== 'undefined' && typeof globalThis.matchMedia === 'function' && globalThis.matchMedia.bind(globalThis));
+    if (mm?.('(prefers-reduced-motion: reduce)')?.matches) return;
+  } catch {}
   document.body.classList.remove(cls);
   void document.body.offsetWidth; // restart animation
   document.body.classList.add(cls);

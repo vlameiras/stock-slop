@@ -109,10 +109,12 @@ function resolveDeadline(s) {
 export function payDebt(s, amount) {
   amount = Math.min(amount, s.cash, s.debt);
   if (!(amount > 0)) return;
+  const prevDebt = s.debt;
   const wasDue = dueRemaining(s) > 0;
   s.cash -= amount;
   s.debt -= amount;
   s.paidThisWeek += amount;
+  bus.emit('debtPaid', { amount, pct: prevDebt > 0 ? amount / prevDebt : 0, remaining: s.debt });
   if (wasDue && dueRemaining(s) <= 0) {
     grantMilestone(s, 'firstPayment', 20, 'First weekly payment');
     if (!s.earlyPayClaimed && daysUntilDeadline(s) >= 2) {
@@ -275,6 +277,7 @@ export function spinSlots(s, stake, { free = false } = {}) {
     s.strikes--;
     strikeCleared = true;
     toast(`🎰 JACKPOT! The casino boss called ${act(s).creditor} and erased 1 strike.`, 'level');
+    bus.emit('strikeCleared', { strikes: s.strikes });
   }
   return { reels, payout, mult, strikeCleared, free, stake, xp };
 }

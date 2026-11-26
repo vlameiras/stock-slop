@@ -160,17 +160,21 @@ function fireEvent(s, e) {
     return;
   }
   if (ASSET_TYPES.includes(e.type)) logSource(s, e.src, true);
+  let rugMeta = null;
   switch (e.type) {
     case 'pump': setRegime(a, a.vol * rand(0.6, 1.5), randInt(10, 30), 1.4); spillover(s, a, 1); break;
     case 'dump': setRegime(a, -a.vol * rand(0.6, 1.5), randInt(10, 30), 1.4); spillover(s, a, -1); break;
     case 'moon': setRegime(a, a.vol * rand(2, 3), randInt(20, 35), 2); spillover(s, a, 1); break;
-    case 'rug':
+    case 'rug': {
+      const pre = a.price;
       a.price *= rand(0.03, 0.12);
       a.anchor = a.price * 2.5; // dead-cat bounce over the following days
       a.history[a.history.length - 1] = a.price;
       for (const p of s.positions) if (p.sym === a.sym) p.rugged = true;
       setRegime(a, -a.vol, 4, 2);
+      rugMeta = { dropPct: pre > 0 ? (pre - a.price) / pre : 0.9, held: s.positions.some(p => p.sym === a.sym) };
       break;
+    }
     case 'sectorUp': s.assets.filter(x => x.sector === e.sector).forEach(x => setRegime(x, x.vol * rand(0.5, 0.9), randInt(12, 22), 1.3)); break;
     case 'sectorDown': s.assets.filter(x => x.sector === e.sector).forEach(x => setRegime(x, -x.vol * rand(0.5, 0.9), randInt(12, 22), 1.3)); break;
     case 'marketUp': s.assets.forEach(x => setRegime(x, x.vol * rand(0.3, 0.7), randInt(12, 20), 1.2)); break;
@@ -180,7 +184,7 @@ function fireEvent(s, e) {
     case 'panic': s.mood = { name: 'panic', ticks: randInt(90, 140) }; break;
   }
   pushNews(s, e.text, TONE[e.type] || 'info', e.sym, e.src);
-  if (['rug', 'moon', 'squeeze'].includes(e.type)) bus.emit('bigEvent', e);
+  if (['rug', 'moon', 'squeeze'].includes(e.type)) bus.emit('bigEvent', rugMeta ? { ...e, ...rugMeta } : e);
 }
 
 function setRegime(a, drift, ticks, volMul) {
