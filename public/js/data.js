@@ -67,9 +67,13 @@ export const SKILLS = [
   { id: 'chartist', branch: 'Intel', icon: '🔮', name: 'Chart Astrology', tags: ['intel'],
     ranks: ['Moving average on the chart + momentum arrows on the market list.'], cost: [1] },
   { id: 'insider', branch: 'Intel', icon: '👂', name: 'Insider Whispers', tags: ['intel'], req: { chartist: 1 }, rankAct: [1, 2, 3],
-    ranks: ['Hear rumors ~3s before they hit. Some are fake.', 'Rumors get a reliability label, ~6s early.', 'Rumors show an exact confidence %, ~10s early. Totally legal.'], cost: [2, 2, 3] },
+    ranks: [
+      'Hear rumors ~6.4s early (+10t over public chatter) + reveal sector spillover targets.',
+      '~9.6s early (+18t) + reliability badge & direction (BULL / BEAR / RUG).',
+      '~12.8s early (+26t) + exact confidence % & fake/real tilt. Totally legal.',
+    ], cost: [2, 2, 3] },
   { id: 'rugdar', branch: 'Intel', icon: '📡', name: 'Rug-dar', tags: ['intel', 'defense'], minAct: 3, req: { insider: 2 },
-    ranks: ['Always warned ~10s before a memecoin rug pull.'], cost: [2] },
+    ranks: ['Always warned 25+ ticks (~10s) before a memecoin rug pull.'], cost: [2] },
   // ---- HUSTLE ----
   { id: 'sidehustle', branch: 'Hustle', icon: '🛵', name: 'Side Hustle', tags: ['cash'], rankAct: [1, 2, 3],
     ranks: ['Earn a little cash every day (delivery app)', 'Earn more (dropshipping)', 'Earn a steady cushion (selling courses about trading)'], cost: [1, 1, 2] },

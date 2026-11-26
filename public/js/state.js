@@ -86,6 +86,7 @@ export function newRun(meta, opts = {}) {
     encounteredThisWeek: false,
     weekStartDay: 1,
     sources: {},     // news personality track records: id → { right, wrong }
+    rumorReads: {},  // eventId → true once Counter-Trader / Source Read XP has been awarded
     boss: null,
     bossDone: {},
     positions: [],
@@ -97,7 +98,7 @@ export function newRun(meta, opts = {}) {
     pawnMeta: {},
     daily: { payday: 0, shill: 0, houseSpin: 0, freeUsed: false, casinoXp: 0 },
     casinoBoost: 0,
-    stats: { trades: 0, wins: 0, losses: 0, liquidations: 0, realized: 0, peakNetWorth: cash - a.debt, actsCleared: 0, casinoNet: 0, biggestWin: 0, bossesBeaten: 0, bossesDefeated: [], boonEarned: {} },
+    stats: { trades: 0, wins: 0, losses: 0, liquidations: 0, realized: 0, peakNetWorth: cash - a.debt, actsCleared: 0, casinoNet: 0, biggestWin: 0, bossesBeaten: 0, bossesDefeated: [], boonEarned: {}, winStreak: 0, bestStreak: 0 },
     selected: 'SLOP',
     over: false,
     won: false,
@@ -129,6 +130,8 @@ export function migrate(s) {
   const wDays = weekDays(s);
   s.weekStartDay ??= Math.max(1, (s.deadlineDay || (1 + wDays)) - (s.extensionUsed ? 2 : 0) - wDays);
   s.sources ||= {};
+  s.rumorReads ||= {};
+  for (const a of (s.assets ||= [])) a.markers ||= [];
   s.boss ??= null;
   s.bossDone ||= {};
   s.weekInAct ||= 1;
@@ -168,6 +171,8 @@ export function migrate(s) {
     });
   }
   s.stats.boonEarned ||= {};
+  s.stats.winStreak ||= 0;
+  s.stats.bestStreak = Math.max(s.stats.bestStreak || 0, s.stats.winStreak);
   return s;
 }
 

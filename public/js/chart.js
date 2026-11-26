@@ -6,7 +6,7 @@ const COLORS = {
 };
 
 function fitCanvas(canvas) {
-  const dpr = window.devicePixelRatio || 1;
+  const dpr = globalThis.window?.devicePixelRatio || 1;
   const w = canvas.clientWidth, h = canvas.clientHeight;
   if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
     canvas.width = Math.round(w * dpr);
@@ -29,12 +29,26 @@ function movingAverage(data, n) {
   return out;
 }
 
+export function markerPlotPoints(dataLen, tick, markers) {
+  if (!(dataLen >= 2) || !Number.isFinite(tick) || !Array.isArray(markers) || !markers.length) return [];
+  const out = [];
+  for (const m of markers) {
+    if (!m || !Number.isFinite(m.t)) continue;
+    const idx = (dataLen - 1) - (tick - m.t);
+    if (idx < 0 || idx >= dataLen) continue;
+    out.push({ idx, marker: m });
+  }
+  out.sort((a, b) => a.idx - b.idx);
+  return out;
+}
+
 // Main price chart. `marks` are horizontal lines: { price, color, label, dash? }.
-export function drawChart(canvas, asset, { marks = [], showMA = false } = {}) {
+export function drawChart(canvas, asset, { marks = [], showMA = false, tick = null } = {}) {
+  canvas._pinHits = [];
   const { ctx, w, h } = fitCanvas(canvas);
   const data = asset.history;
   if (data.length < 2) return;
-  const padR = 64, padT = 12, padB = 12;
+  const padR = 64, padT = 18, padB = 18;
   const plotW = w - padR;
   let min = Math.min(...data), max = Math.max(...data);
   for (const m of marks) {
@@ -136,6 +150,78 @@ export function drawChart(canvas, asset, { marks = [], showMA = false } = {}) {
       ctx.fillStyle = m.color;
       ctx.fillText(m.label, 6, ly);
     }
+  }
+
+  // event pins along the price curve
+  const points = markerPlotPoints(data.length, tick, asset?.markers);
+  if (points.length) {
+    const placed = [];
+    const pinMinY = padT + 8;
+    const pinMaxY = h - padB - 8;
+    for (const { idx, marker: m } of points) {
+      const px = x(idx);
+      const bx = Math.max(10, Math.min(plotW - 10, px));
+      const curveY = y(data[idx]);
+      const dir = m.tone === 'good' ? -1 : 1;
+      const collides = candY => placed.some(p => Math.abs(p.bx - bx) < 18 && Math.abs(p.py - candY) < 18);
+      const candidates = [Math.max(pinMinY, Math.min(pinMaxY, curveY + dir * 16))];
+      for (let d = 16; ; d += 18) {
+        const cy = curveY + dir * d;
+        if ((dir < 0 && cy < pinMinY) || (dir > 0 && cy > pinMaxY)) break;
+        if (cy >= pinMinY && cy <= pinMaxY) candidates.push(cy);
+      }
+      for (let d = 16; ; d += 18) {
+        const cy = curveY - dir * d;
+        if ((dir > 0 && cy < pinMinY) || (dir < 0 && cy > pinMaxY)) break;
+        if (cy >= pinMinY && cy <= pinMaxY) candidates.push(cy);
+      }
+      for (let cy = pinMinY; cy <= pinMaxY; cy += 18) candidates.push(cy);
+      for (let cy = pinMinY; cy <= pinMaxY; cy += 9) candidates.push(cy);
+
+      let py = candidates.find(cy => !collides(cy));
+      if (py === undefined) {
+        const near = placed.filter(p => Math.abs(p.bx - bx) < 18);
+        py = candidates[0];
+        let bestMinD = -1;
+        for (const cy of candidates) {
+          const minD = near.length ? Math.min(...near.map(p => Math.hypot(p.bx - bx, p.py - cy))) : Infinity;
+          if (minD > bestMinD) { bestMinD = minD; py = cy; }
+        }
+      }
+      placed.push({ px, bx, py, curveY, m });
+    }
+    for (const p of placed) {
+      const toneColor = p.m.tone === 'good' ? COLORS.up : p.m.tone === 'bad' ? COLORS.down : '#ffcc33';
+      ctx.strokeStyle = toneColor;
+      ctx.globalAlpha = 0.65;
+      ctx.beginPath();
+      ctx.moveTo(p.px, p.curveY);
+      ctx.lineTo(p.bx, p.py);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      ctx.fillStyle = toneColor;
+      ctx.beginPath();
+      ctx.arc(p.px, p.curveY, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(15, 15, 23, 0.9)';
+      ctx.strokeStyle = toneColor;
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.arc(p.bx, p.py, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.lineWidth = 1;
+
+      ctx.font = '11px "JetBrains Mono", ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = toneColor;
+      ctx.fillText(p.m.icon || '•', p.bx, p.py + 0.5);
+    }
+    ctx.textAlign = 'left';
+    canvas._pinHits = placed.map(p => ({ x: p.bx, y: p.py, curveY: p.curveY, r: 12, marker: p.m }));
   }
 
   // last price tag

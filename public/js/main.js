@@ -8,6 +8,7 @@ import { legacyForRun } from './progression.js';
 import { closeModal, initUI, openModal, render, resetUI } from './ui.js';
 import { bus } from './util.js';
 import { initAudio } from './audio.js';
+import { initJuice } from './juice.js';
 import { dailyDate, dailyResult, dailySeed } from './daily.js';
 
 const MAX_TICKS_PER_FRAME = 8;
@@ -42,6 +43,7 @@ function awardLegacy(s) {
 function startNewRun() {
   G.s = newRun(G.meta);
   resetUI();
+  bus.emit('runChanged', G.s);
   closeModal();
   saveRun(G.s);
   openModal('intro');
@@ -57,6 +59,7 @@ function startDaily() {
   saveMeta(G.meta);
   G.s = newRun(G.meta, { seed: dailySeed(date), dailyDate: date });
   resetUI();
+  bus.emit('runChanged', G.s);
   closeModal();
   saveRun(G.s);
   openModal('intro');
@@ -69,6 +72,7 @@ function setModifiers(on) {
   saveMeta(G.meta);
   G.s = newRun(G.meta);
   resetUI();
+  bus.emit('runChanged', G.s);
   closeModal();
   saveRun(G.s);
   openModal('intro');
@@ -80,6 +84,7 @@ function setArchetype(id) {
   saveMeta(G.meta);
   G.s = newRun(G.meta, { seed: G.s.seed, archetype: id });
   resetUI();
+  bus.emit('runChanged', G.s);
   saveRun(G.s);
   render();
 }
@@ -124,6 +129,7 @@ function frame(now) {
 // ---------- boot ----------
 G.meta = loadMeta();
 initAudio();
+initJuice();
 initUI({
   newRun: startNewRun,
   startDaily,
@@ -136,9 +142,11 @@ initUI({
 const saved = loadRun();
 if (saved) {
   G.s = saved;
+  bus.emit('runChanged', G.s);
   render();
 } else {
   G.s = newRun(G.meta);
+  bus.emit('runChanged', G.s);
   render();
   openModal('intro');
 }

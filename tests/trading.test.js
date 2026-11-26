@@ -792,4 +792,118 @@ describe('Trading math, guard rails, liquidations, and trading boons', () => {
     assert.equal(sZero.positions.length, 1);
     assert.equal(sZero.positions[0].side, 'long');
   });
+
+  it('tracks winStreak and bestStreak across wins, break-even, losses, liquidations, rescues, rugsurf, blocked closes, and partials', () => {
+    const s = makeRun({ archetype: 'influencer' });
+    s.cash = 10_000;
+    s.skills.leverage = 2;
+    const a = asset(s, 'SLOP');
+    const events = [];
+    bus.on('tradeClosed', d => events.push(d));
+
+    // Consecutive winning closes increment winStreak and update bestStreak
+    a.price = 100;
+    openPosition(s, 'SLOP', 'long', 200, 1);
+    a.price = 120;
+    const w1 = closePosition(s, s.positions[0].id);
+    assert.equal(w1.winStreak, 1);
+    assert.equal(s.stats.winStreak, 1);
+    assert.equal(s.stats.bestStreak, 1);
+
+    a.price = 100;
+    openPosition(s, 'SLOP', 'long', 200, 1);
+    a.price = 125;
+    closePosition(s, s.positions[0].id);
+    assert.equal(s.stats.winStreak, 2);
+    assert.equal(s.stats.bestStreak, 2);
+
+    // Break-even close (pnl === 0) preserves winStreak without incrementing or resetting
+    a.price = 99;
+    openPosition(s, 'SLOP', 'long', 99, 1);
+    a.price = 100; // value = 100, fee = 100 * 0.01 = 1 -> payout = 99, pnl = 0
+    const be = closePosition(s, s.positions[0].id);
+    assert.equal(be.finalPnl, 0);
+    assert.equal(s.stats.winStreak, 2);
+    assert.equal(s.stats.bestStreak, 2);
+
+    // Partial close does not farm or reset winStreak and preserves streak in tradeClosed summary
+    a.price = 100;
+    openPosition(s, 'SLOP', 'long', 400, 1);
+    a.price = 130;
+    events.length = 0;
+    assert.equal(partialClosePosition(s, s.positions[0].id, 0.5), null);
+    assert.equal(s.stats.winStreak, 2);
+    assert.equal(s.stats.bestStreak, 2);
+    assert.equal(events.at(-1).reason, 'partial');
+    assert.equal(events.at(-1).winStreak, 2);
+    assert.equal(events.at(-1).bestStreak, 2);
+    // Clean up remaining slice with a win -> streak 3
+    closePosition(s, s.positions[0].id);
+    assert.equal(s.stats.winStreak, 3);
+    assert.equal(s.stats.bestStreak, 3);
+
+    // Blocked manual close (Diamond Hands while losing) does NOT reset winStreak or emit tradeClosed
+    s.boons.diamondhands = 1;
+    a.price = 100;
+    openPosition(s, 'SLOP', 'long', 200, 1);
+    a.price = 90;
+    events.length = 0;
+    const blockedRes = closePosition(s, s.positions[0].id);
+    assert.equal(blockedRes.blocked, true);
+    assert.equal(s.stats.winStreak, 3);
+    assert.equal(s.stats.bestStreak, 3);
+    assert.equal(events.length, 0);
+    s.boons.diamondhands = 0;
+
+    // Losing close resets winStreak to 0 while preserving bestStreak
+    const lossRes = closePosition(s, s.positions[0].id);
+    assert.ok(lossRes.finalPnl < 0);
+    assert.equal(s.stats.winStreak, 0);
+    assert.equal(s.stats.bestStreak, 3);
+
+    // Build streak to 2 then test liquidation reset
+    for (let i = 0; i < 2; i++) {
+      a.price = 100;
+      openPosition(s, 'SLOP', 'long', 200, 1);
+      a.price = 120;
+      closePosition(s, s.positions[0].id);
+    }
+    assert.equal(s.stats.winStreak, 2);
+    a.price = 100;
+    openPosition(s, 'SLOP', 'long', 200, 5);
+    a.price = 75; // liquidated
+    checkLiquidations(s);
+    assert.equal(s.stats.winStreak, 0);
+    assert.equal(s.stats.bestStreak, 3);
+
+    // Second Wind rescue resets winStreak
+    a.price = 100;
+    openPosition(s, 'SLOP', 'long', 200, 1);
+    a.price = 120;
+    closePosition(s, s.positions[0].id);
+    assert.equal(s.stats.winStreak, 1);
+    s.boons.secondwind = 1;
+    a.price = 100;
+    openPosition(s, 'SLOP', 'long', 200, 5);
+    a.price = 75;
+    checkLiquidations(s);
+    assert.equal(s.stats.winStreak, 0);
+    assert.equal(s.stats.bestStreak, 3);
+
+    // Rug Surfer bailout resets winStreak
+    a.price = 100;
+    openPosition(s, 'SLOP', 'long', 200, 1);
+    a.price = 120;
+    closePosition(s, s.positions[0].id);
+    assert.equal(s.stats.winStreak, 1);
+    s.boons.rugsurfer = 1;
+    const mp = asset(s, 'MOONPUP');
+    mp.price = 100;
+    openPosition(s, 'MOONPUP', 'long', 200, 1);
+    s.positions[0].rugged = true;
+    mp.price = 5;
+    checkLiquidations(s);
+    assert.equal(s.stats.winStreak, 0);
+    assert.equal(s.stats.bestStreak, 3);
+  });
 });

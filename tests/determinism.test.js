@@ -190,6 +190,7 @@ describe('PRNG determinism & stream isolation', () => {
     assert.deepEqual(loaded.pawned, {});
     assert.deepEqual(loaded.pawnMeta, {});
     assert.deepEqual(loaded.sources, {});
+    assert.deepEqual(loaded.rumorReads, {});
     assert.equal(loaded.boss, null);
     assert.deepEqual(loaded.bossDone, {});
     assert.equal(loaded.weekInAct, 1);
@@ -198,14 +199,30 @@ describe('PRNG determinism & stream isolation', () => {
     assert.equal(loaded.casinoBoost, 0);
     assert.equal(loaded.stats.bossesBeaten, 0);
     assert.deepEqual(loaded.stats.boonEarned, {});
+    assert.equal(loaded.stats.winStreak, 0);
+    assert.equal(loaded.stats.bestStreak, 0);
 
-    // Migrating a snapshot with an older boonOffer lacking `rerolls`
+    // Migrating a snapshot with an older boonOffer lacking `rerolls`, an asset lacking `markers`, and existing streak stats
     localStorage.setItem('stockslop.run.v1', JSON.stringify({
       ...legacyV2,
       boonOffer: { src: 'week', ids: ['windfall', 'freeday', 'xpboost'] },
+      assets: [{ sym: 'SLOP', name: 'SlopCorp Industries', kind: 'stock', sector: 'industrial', price: 42, anchor: 42, vol: 0.006, drift: 0.00015, history: [42], dayOpen: 42, regime: null }],
+      stats: { ...legacyV2.stats, winStreak: 4, bestStreak: 7 },
     }));
     const withOffer = loadRun();
     assert.equal(withOffer.boonOffer.rerolls, 0);
+    assert.deepEqual(withOffer.assets[0].markers, []);
+    assert.equal(withOffer.stats.winStreak, 4);
+    assert.equal(withOffer.stats.bestStreak, 7);
+
+    // Migrating a snapshot where winStreak exceeds missing/lower bestStreak clamps bestStreak >= winStreak
+    localStorage.setItem('stockslop.run.v1', JSON.stringify({
+      ...legacyV2,
+      stats: { ...legacyV2.stats, winStreak: 5 },
+    }));
+    const withStreak = loadRun();
+    assert.equal(withStreak.stats.winStreak, 5);
+    assert.equal(withStreak.stats.bestStreak, 5);
   });
 
   it('coinFlip and spinSlots never perturb world rng, mood, events, or any asset prices', () => {
