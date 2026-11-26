@@ -2,6 +2,7 @@ import { FEE_STEPS, LEVERAGE_STEPS } from './data.js';
 import { act, asset, posValue, skill } from './state.js';
 import { gainXP, grantMilestone, profitXP } from './progression.js';
 import { addBoonEarned, baseFeeMul, boon, bossFx, feeMul, levXpMul, longProfitTax, modifier, shortFeeMul } from './fx.js';
+import { ASSET_TYPES, isWhisperVisible } from './market.js';
 import { bus, toast, fmtMoney } from './util.js';
 
 const SEATBELT_FLOOR = 0.4; // seatbelt closes the position when 40% of margin is left
@@ -99,10 +100,14 @@ export function openPosition(s, sym, side, margin, lev, opts = {}) {
   const { tpPrice: calcTp, slPrice: calcSl } = tpSlPrices(a.price, side, lev, tpPct, slPct);
   const finalTp = Number.isFinite(tpPrice) && tpPrice > 0 ? tpPrice : calcTp;
   const finalSl = Number.isFinite(slPrice) && slPrice > 0 ? slPrice : calcSl;
+  const rumor = (s.events || [])
+    .filter(e => e.sym === sym && e.src && e.src !== 'boss' && ASSET_TYPES.includes(e.type) && isWhisperVisible(s, e))
+    .sort((x, y) => x.fireAt - y.fireAt)[0];
   const pos = {
     id: s.nextPosId++, sym, side, lev, margin,
     entry: a.price, qty: (margin * lev) / a.price, openedAt: s.t,
     ...(allIn ? { allIn: true } : {}),
+    ...(rumor ? { sourceRead: { eventId: rumor.id, src: rumor.src, type: rumor.type } } : {}),
   };
   if (finalTp !== undefined) pos.tpPrice = finalTp;
   if (finalSl !== undefined) pos.slPrice = finalSl;

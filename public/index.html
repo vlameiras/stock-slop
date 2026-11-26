@@ -62,7 +62,10 @@
     <section id="center" class="panel">
       <div class="chart-head">
         <div>
-          <h2 id="chart-sym">—</h2>
+          <div class="chart-title-row">
+            <h2 id="chart-sym">—</h2>
+            <span id="chart-regime" class="regime-badge" hidden></span>
+          </div>
           <div id="chart-name" class="muted"></div>
         </div>
         <div class="chart-price">
@@ -71,6 +74,7 @@
         </div>
       </div>
       <canvas id="chart"></canvas>
+      <div id="chart-pin-tip" class="chart-pin-tip" hidden></div>
 
       <div id="trade">
         <div class="trade-row">
@@ -120,8 +124,8 @@
         <div class="panel-head"><h2>Positions</h2><button id="btn-close-all" class="ghost" title="Close all positions (Shift+X)">Close all</button></div>
         <div id="positions"></div>
       </div>
-      <div class="panel" id="whispers-panel" hidden>
-        <h2>👂 Whispers</h2>
+      <div class="panel" id="whispers-panel">
+        <div class="panel-head"><h2>👂 Whispers</h2><span id="whispers-tier" class="whispers-tier"></span></div>
         <div id="whispers"></div>
       </div>
       <div class="panel grow">
@@ -136,6 +140,7 @@
   <div id="modal-root" hidden><div class="modal" id="modal"></div></div>
   <div id="comms" aria-live="polite"></div>
   <div id="toasts"></div>
+  <div id="source-tip" class="source-tip" role="tooltip" hidden></div>
   <div id="juice-layer" aria-hidden="true"></div>
 
   <script type="module" src="js/main.js"></script>

@@ -1,9 +1,9 @@
 import { G } from './ctx.js';
-import { ACTS, ARCHETYPES, BOONS, BOSSES, MODIFIERS, PAWNABLES, PERKS, SECTOR_NAMES, SKILLS, SOURCES, TICKS_PER_DAY } from './data.js';
+import { ACTS, ARCHETYPES, BOONS, BOSSES, MODIFIERS, PAWNABLES, PERKS, SECTOR_NAMES, SKILLS, SOURCES, TICK_MS, TICKS_PER_DAY } from './data.js';
 import {
   act, archetypeForSeed, asset, day, dayProgress, daysUntilDeadline, dueRemaining, modifierForSeed, netWorth, posValue, scale, skill,
 } from './state.js';
-import { confLabel, MOODS, sourceAccuracy, sourceRecord, visibleWhispers } from './market.js';
+import { confLabel, MOODS, PUBLIC_LEAD, sourceAccuracy, sourceRecord, visibleWhispers, whisperDirection, whisperSpilloverTargets, whisperTier } from './market.js';
 import {
   bailFloor, canShort, closeAll, closePosition, diamondLockTicks, feeRate, flipPosition, leverageOptions, liquidationPrice, lossAllowed, maxMargin, openFee,
   openPosition, partialClosePosition, shortBanned, tpSlPrices, trailingStopPrice,
@@ -11,7 +11,7 @@ import {
 import {
   canHouseSpin, coinFlip, dailyInterestSaved, extendDeadline, finalStandFloor, houseSpinStake, idleLine, interestRate, pawn, payDebt, paydayAmount, paydayLoan, PAIR_PAY, REELS, shill, shillCap, shillsLeft, spinSlots, strikeJackpotMin,
 } from './economy.js';
-import { actPassive, archetype, boon, bossDef, hasSourceIntel, longProfitTax, modifier, weekDays } from './fx.js';
+import { actPassive, archetype, boon, bossDef, fakeShift, hasSourceIntel, longProfitTax, modifier, weekDays } from './fx.js';
 import { bossClimaxThreshold, bossRuleLabels, bossStepDays, isBossStepSymVisible } from './boss.js';
 import { boonSynergies, currentOffer, ownedSynergyTags, rerollBoon, rerollCost, skipBoon, takeBoon } from './boons.js';
 import { dailyDate, dailyResult, dailySeed, fetchBoard, submitScore } from './daily.js';
@@ -31,6 +31,7 @@ let bossHudKey = '';
 let lastTape = -99;
 let tpPct = 0;
 let slPct = 0;
+let activeSourceTip = null; // { id, panelId, sym, anchorEl, anchorRect, pinned }
 const newlyListed = new Set();
 
 // =====================================================================
@@ -128,6 +129,19 @@ export function initUI(h) {
   });
 
   $('#whispers').addEventListener('click', e => {
+    const srcEl = e.target.closest('.src-badge[data-src]');
+    if (srcEl) {
+      e.stopPropagation();
+      togglePinnedSourceTip(srcEl, '#whispers');
+      return;
+    }
+    const peer = e.target.closest('.peer-chip[data-peer-sym]');
+    if (peer) {
+      e.stopPropagation();
+      G.s.selected = peer.dataset.peerSym;
+      render();
+      return;
+    }
     const w = e.target.closest('.whisper[data-sym]');
     if (!w) return;
     G.s.selected = w.dataset.sym;
@@ -136,11 +150,79 @@ export function initUI(h) {
   });
 
   $('#news').addEventListener('click', e => {
+    const srcEl = e.target.closest('.src-badge[data-src]');
+    if (srcEl) {
+      e.stopPropagation();
+      togglePinnedSourceTip(srcEl, '#news');
+      return;
+    }
     const n = e.target.closest('.news[data-sym]');
     if (!n) return;
     G.s.selected = n.dataset.sym;
     render();
   });
+
+  for (const panelId of ['#whispers', '#news']) {
+    const el = $(panelId);
+    el.addEventListener('mouseover', e => {
+      const srcEl = e.target.closest('.src-badge[data-src]');
+      if (srcEl) {
+        if (!activeSourceTip || !activeSourceTip.pinned) showSourceTip(srcEl, false, panelId);
+      } else if (activeSourceTip && !activeSourceTip.pinned) {
+        hideSourceTip(false);
+      }
+    });
+    el.addEventListener('mouseout', e => {
+      const srcEl = e.target.closest('.src-badge[data-src]');
+      if (srcEl && !srcEl.contains(e.relatedTarget)) hideSourceTip(false);
+    });
+    el.addEventListener('mouseleave', () => hideSourceTip(false));
+    el.addEventListener('focusin', e => {
+      const srcEl = e.target.closest('.src-badge[data-src]');
+      if (srcEl && (!activeSourceTip || !activeSourceTip.pinned)) showSourceTip(srcEl, false, panelId);
+    });
+    el.addEventListener('focusout', e => {
+      const srcEl = e.target.closest('.src-badge[data-src]');
+      if (srcEl && !srcEl.contains(e.relatedTarget)) hideSourceTip(false);
+    });
+  }
+
+  document.addEventListener('click', e => {
+    if (activeSourceTip && !e.target.closest?.('#source-tip') && !e.target.closest?.('.src-badge[data-src]')) {
+      hideSourceTip(true);
+    }
+  });
+
+  const chartEl = $('#chart');
+  const pinTip = $('#chart-pin-tip');
+  chartEl.addEventListener('mousemove', e => {
+    const hits = chartEl._pinHits;
+    if (!hits?.length || !G.s) { pinTip.hidden = true; return; }
+    const rect = chartEl.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    let best = null, bestD2 = Infinity;
+    for (const h of hits) {
+      const dx = mx - h.x, dy = my - h.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 <= h.r * h.r && d2 < bestD2) { best = h; bestD2 = d2; }
+    }
+    if (!best) { pinTip.hidden = true; return; }
+    const m = best.marker;
+    const ago = Math.max(0, G.s.t - m.t);
+    const mDay = Math.floor(m.t / TICKS_PER_DAY) + 1;
+    pinTip.textContent = `${m.icon || ''} ${m.label || m.type} (Day ${mDay}, ${ago}t ago)`;
+    pinTip.className = `chart-pin-tip ${m.tone === 'good' ? 'good' : m.tone === 'bad' ? 'bad' : ''}`;
+    pinTip.hidden = false;
+    const centerRect = $('#center').getBoundingClientRect();
+    const tipW = pinTip.offsetWidth || 180;
+    const tipH = pinTip.offsetHeight || 28;
+    const left = Math.max(8, Math.min(centerRect.width - tipW - 8, (e.clientX - centerRect.left) + 12));
+    const top = Math.max(8, Math.min(centerRect.height - tipH - 8, (e.clientY - centerRect.top) - tipH - 10));
+    pinTip.style.left = `${left}px`;
+    pinTip.style.top = `${top}px`;
+  });
+  chartEl.addEventListener('mouseleave', () => { pinTip.hidden = true; });
 
   $('#modal-root').addEventListener('click', onModalClick);
   $('#modal-root').addEventListener('input', e => {
@@ -158,6 +240,7 @@ export function initUI(h) {
 
   document.addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === 'Escape' && activeSourceTip) hideSourceTip(true);
     const target = e.target;
     if (target.matches?.('input, textarea, select') || target.isContentEditable) {
       if (target.id === 'amount' && e.key === 'Enter' && !G.modal && G.s && !G.s.over) {
@@ -270,6 +353,9 @@ function trade(side) {
 
 export function resetUI() {
   clearCasinoTimers();
+  hideSourceTip(true);
+  const pinTip = $('#chart-pin-tip');
+  if (pinTip) pinTip.hidden = true;
   abandonArmed = false;
   marketKey = positionsKey = newsKey = bossHudKey = chipsKey = '';
   lastTape = -99;
@@ -295,6 +381,7 @@ export function render() {
   renderPositions(s);
   renderWhispers(s);
   renderNews(s);
+  if (activeSourceTip) paintSourceTip(s);
   if (s.t - lastTape >= 10) { renderTape(s); lastTape = s.t; }
 }
 
@@ -484,7 +571,37 @@ function renderChart(s) {
     const trail = trailingStopPrice(s, p);
     if (trail != null) marks.push({ price: trail, color: '#a78bfa', dash: [8, 3, 2, 3], label: `🛑 trail ${fmtPrice(trail)}` });
   }
-  drawChart($('#chart'), a, { marks, showMA: !!skill(s, 'chartist') });
+  drawChart($('#chart'), a, { marks, showMA: !!skill(s, 'chartist'), tick: s.t });
+  const regEl = $('#chart-regime');
+  if (regEl) {
+    const chartist = skill(s, 'chartist') > 0;
+    const rugWhisperEv = a.kind === 'meme' ? visibleWhispers(s).find(e => e.sym === a.sym && e.type === 'rug') : null;
+    const rugRegime = a.kind === 'meme' && !!(a.regime && a.regime.volMul >= 2 && a.regime.drift < 0);
+    const rugRisk = !!(rugWhisperEv || rugRegime);
+    let label = '';
+    let cls = '';
+    if (rugRisk) {
+      label = '⚠️ MEME RUG RISK';
+      cls = 'rug';
+    } else if (a.regime) {
+      label = a.regime.drift >= 0 ? '🔥 PUMPING' : '📉 SELL-OFF';
+      cls = a.regime.drift >= 0 ? 'bull' : 'bear';
+    }
+    if (label) {
+      if (chartist) {
+        if (!rugRisk || rugRegime) {
+          if (a.regime) label += ` · ${a.regime.ticks}t · ${a.regime.volMul.toFixed(1)}x vol`;
+        } else if (rugWhisperEv) {
+          label += ` · ${Math.max(0, rugWhisperEv.fireAt - s.t)}t`;
+        }
+      }
+      regEl.textContent = label;
+      regEl.className = `regime-badge ${cls}`;
+      regEl.hidden = false;
+    } else {
+      regEl.hidden = true;
+    }
+  }
 }
 
 function renderTrade() {
@@ -626,31 +743,75 @@ function renderPositions(s) {
 }
 
 function renderWhispers(s) {
-  const has = skill(s, 'insider') || skill(s, 'rugdar') || boon(s, 'tipster') || boon(s, 'wiretap');
-  $('#whispers-panel').hidden = !has;
-  if (!has) return;
+  const panel = $('#whispers-panel');
+  if (panel) panel.hidden = false;
+  const insider = skill(s, 'insider');
+  const rugdar = skill(s, 'rugdar');
+  const hasTipster = boon(s, 'tipster') > 0;
+  const hasWiretap = boon(s, 'wiretap') > 0;
+  const hasIntel = insider > 0 || rugdar > 0 || hasTipster || hasWiretap;
+
+  const tierEl = $('#whispers-tier');
+  if (tierEl) {
+    const parts = [];
+    if (insider > 0) parts.push(`Insider ${toRoman(insider)}`);
+    else if (hasWiretap || hasTipster) parts.push(hasWiretap ? 'Wiretap' : 'Tip Line');
+    else parts.push(`Public (~${PUBLIC_LEAD}t)`);
+    if (rugdar > 0) parts.push('📡 Rug-dar');
+    tierEl.textContent = parts.join(' · ');
+    tierEl.className = 'whispers-tier' + (rugdar > 0 ? ' rugdar' : (insider > 0 || hasTipster || hasWiretap) ? ' insider' : '');
+  }
+
   const ws = visibleWhispers(s);
   $('#whispers').innerHTML = ws.length
     ? ws.map(e => {
-      const secs = (((e.fireAt - s.t) * 400) / Math.max(1, G.speed) / 1000).toFixed(0);
-      const insider = skill(s, 'insider');
-      const tag = insider >= 3 ? ` (${Math.round(e.conf * 100)}% sure)` : (insider >= 2 || hasSourceIntel(s)) ? ` [${confLabel(e.conf)}]` : '';
-      return `<div class="whisper ${e.type === 'rug' ? 'rug' : ''}${e.sym ? ' clickable' : ''}"${e.sym ? ` data-sym="${e.sym}" title="Click to trade $${e.sym}"` : ''}><b>in ~${secs}s:</b> ${esc(e.text)}<span class="conf">${tag}</span><div class="who">${sourceLabel(s, e.src)}${e.sym ? ` · <span class="sym-jump">$${e.sym} ↗</span>` : ''}</div></div>`;
+      const left = Math.max(0, e.fireAt - s.t);
+      const rawSecs = (left * TICK_MS) / Math.max(1, G.speed) / 1000;
+      const secs = rawSecs < 2 ? rawSecs.toFixed(1) : rawSecs.toFixed(0);
+      const tier = whisperTier(s, e);
+      const dir = whisperDirection(e);
+      const badges = [];
+      if (tier === 'rugdar') badges.push('<span class="w-badge rugdar">📡 RUG-DAR</span>');
+      else if (tier === 'public') badges.push('<span class="w-badge public">📢 CHATTER</span>');
+      if (insider >= 2 || hasSourceIntel(s)) {
+        const rel = confLabel(e.conf);
+        badges.push(`<span class="w-badge ${rel}">${rel}</span>`);
+        if (dir === 'bull') badges.push('<span class="w-badge bull">📈 BULL</span>');
+        else if (dir === 'bear') badges.push('<span class="w-badge bear">📉 BEAR</span>');
+        else if (dir === 'rug') badges.push('<span class="w-badge rug">💀 RUG?</span>');
+      }
+      if (insider >= 3) {
+        badges.push(`<span class="w-badge">${Math.round(e.conf * 100)}% sure</span>`);
+        badges.push(e.fake ? '<span class="w-badge tilt-fake">🎭 LIKELY FAKE</span>' : '<span class="w-badge tilt-real">✅ LIKELY REAL</span>');
+      }
+      const peers = insider >= 1 ? whisperSpilloverTargets(s, e) : [];
+      const spilloverHtml = peers.length
+        ? `<div class="spillover">Spillover:${peers.map(sym => `<span class="peer-chip" data-peer-sym="${esc(sym)}" title="Click to view $${esc(sym)}">$${esc(sym)}</span>`).join('')}</div>`
+        : '';
+      const tiltCls = insider >= 3 ? (e.fake ? ' tilt-fake' : ' tilt-real') : '';
+      const rugCls = tier === 'rugdar' ? 'rug rugdar' : e.type === 'rug' ? 'rug' : '';
+      const badgeRow = badges.length ? `<div class="whisper-tags">${badges.join('')}</div>` : '';
+      return `<div class="whisper ${rugCls} ${tier}${tiltCls}${e.sym ? ' clickable' : ''}"${e.sym ? ` data-sym="${e.sym}" title="Click to trade $${e.sym}"` : ''}><b>in ~${secs}s:</b> ${esc(e.text)}${badgeRow}${spilloverHtml}<div class="who">${sourceLabel(s, e.src)}${e.sym ? ` · <span class="sym-jump">$${e.sym} ↗</span>` : ''}</div></div>`;
     }).join('')
-    : '<div class="empty">Your sources are quiet…</div>';
+    : `<div class="empty">${hasIntel ? 'Your sources are quiet…' : 'Listening for breaking chatter…'}</div>`;
+  syncSourceTipAfterRender('#whispers', ws);
 }
 
 function renderNews(s) {
   const top = s.news[0];
-  const key = top ? `${top.t}|${top.text}|${s.news.length}` : '';
+  const recSum = Object.values(s.sources || {}).reduce((n, r) => n + (r.right || 0) + (r.wrong || 0), 0);
+  const intelKey = `${hasSourceIntel(s) ? 1 : 0}|${fakeShift(s).toFixed(4)}`;
+  const key = (top ? `${top.t}|${top.text}|${s.news.length}` : 'empty') + `|${recSum}|${intelKey}`;
   if (key === newsKey) return;
   const fresh = newsKey !== '';
   newsKey = key;
-  $('#news').innerHTML = s.news.slice(0, 14).map((n, i) => `
+  const items = s.news.slice(0, 14);
+  $('#news').innerHTML = items.map((n, i) => `
     <div class="news ${n.tone}${fresh && i === 0 ? ' fresh' : ''}${n.sym ? ' clickable' : ''}"${n.sym ? ` data-sym="${n.sym}" title="Click to view $${n.sym}"` : ''}>
       <div class="when">Day ${Math.floor(n.t / TICKS_PER_DAY) + 1}${n.sym ? ' · $' + n.sym : ''}${n.src ? ` · <span class="who">${sourceLabel(s, n.src)}</span>` : ''}</div>
       ${esc(n.text)}
     </div>`).join('') || '<div class="empty">Waiting for something stupid to happen…</div>';
+  syncSourceTipAfterRender('#news', items);
 }
 
 // "🧐 Dr. Penelope Quant ~88% (4✓ 1✗)": who said it, accuracy when unlocked, and how often they've been right this run.
@@ -661,7 +822,100 @@ function sourceLabel(s, id) {
   const rec = id !== 'boss' && right + wrong ? ` (${right}✓ ${wrong}✗)` : '';
   const acc = sourceAccuracy(s, id);
   const accTag = acc !== null ? ` ~${Math.round(acc * 100)}%` : '';
-  return `${src.icon} ${esc(src.name)}${accTag}${rec}`;
+  return `<span class="src-badge" data-src="${esc(id)}" tabindex="0" role="button">${src.icon} ${esc(src.name)}${accTag}${rec}</span>`;
+}
+
+function syncSourceTipAfterRender(panelId, items) {
+  if (!activeSourceTip || activeSourceTip.panelId !== panelId) return;
+  const panel = $(panelId);
+  const { id, sym, pinned, anchorEl } = activeSourceTip;
+  const hasSrc = items.some(item => item.src === id && (!sym || item.sym === sym));
+  if (!hasSrc) {
+    if (!pinned) hideSourceTip(true);
+    return;
+  }
+  if (anchorEl && anchorEl.isConnected) return;
+  let hoveredEl = null;
+  let hoverSupported = false;
+  if (typeof panel?.querySelector === 'function') {
+    try {
+      hoveredEl = (sym && panel.querySelector(`[data-sym="${sym}"] .src-badge[data-src="${id}"]:hover`))
+        || panel.querySelector(`.src-badge[data-src="${id}"]:hover`)
+        || (sym && panel.querySelector(`[data-sym="${sym}"] .src-badge[data-src="${id}"]:focus`))
+        || panel.querySelector(`.src-badge[data-src="${id}"]:focus`);
+      hoverSupported = true;
+    } catch {}
+  }
+  if (hoveredEl) {
+    activeSourceTip.anchorEl = hoveredEl;
+    activeSourceTip.anchorRect = hoveredEl.getBoundingClientRect();
+    return;
+  }
+  if (!pinned && hoverSupported) {
+    hideSourceTip(true);
+    return;
+  }
+  let fallbackEl = null;
+  try {
+    fallbackEl = (sym && panel?.querySelector?.(`[data-sym="${sym}"] .src-badge[data-src="${id}"]`))
+      || panel?.querySelector?.(`.src-badge[data-src="${id}"]`);
+  } catch {}
+  if (fallbackEl) {
+    activeSourceTip.anchorEl = fallbackEl;
+    activeSourceTip.anchorRect = fallbackEl.getBoundingClientRect();
+  }
+}
+
+function paintSourceTip(s) {
+  const tip = $('#source-tip');
+  if (!tip || !activeSourceTip || !s) return;
+  const src = SOURCES[activeSourceTip.id];
+  if (!src) { hideSourceTip(true); return; }
+  if (activeSourceTip.anchorEl?.isConnected) {
+    activeSourceTip.anchorRect = activeSourceTip.anchorEl.getBoundingClientRect();
+  }
+  const { right, wrong } = sourceRecord(s, activeSourceTip.id);
+  const total = right + wrong;
+  const acc = sourceAccuracy(s, activeSourceTip.id);
+  const runRate = total > 0 ? `${Math.round((right / total) * 100)}% (${right}✓ / ${wrong}✗)` : 'No resolved calls yet';
+  const intelLine = acc !== null ? ` · Est. true rate ~${Math.round(acc * 100)}%` : '';
+  tip.innerHTML = `
+    <div class="src-tip-head"><b>${src.icon} ${esc(src.name)}</b></div>
+    <div class="src-tip-bio">${esc(src.bio)}</div>
+    <div class="src-tip-stats">This run: <b>${esc(runRate)}</b>${esc(intelLine)}</div>`;
+  tip.classList.toggle('pinned', !!activeSourceTip.pinned);
+  tip.hidden = false;
+  const r = activeSourceTip.anchorRect;
+  const tipW = tip.offsetWidth || 260;
+  const tipH = tip.offsetHeight || 88;
+  const left = Math.max(8, Math.min(window.innerWidth - tipW - 8, r.left));
+  const top = r.top - tipH - 8 >= 8 ? r.top - tipH - 8 : Math.min(window.innerHeight - tipH - 8, r.bottom + 8);
+  tip.style.left = `${left}px`;
+  tip.style.top = `${top}px`;
+}
+
+function showSourceTip(el, pinned = false, panelId = null) {
+  const id = el?.dataset?.src;
+  if (!id || !SOURCES[id] || !G.s) return;
+  const resolvedPanel = panelId || (el.closest?.('#whispers') ? '#whispers' : el.closest?.('#news') ? '#news' : null);
+  const sym = el.closest?.('[data-sym]')?.dataset?.sym || '';
+  activeSourceTip = { id, panelId: resolvedPanel, sym, anchorEl: el, anchorRect: el.getBoundingClientRect(), pinned };
+  paintSourceTip(G.s);
+}
+
+function hideSourceTip(force = false) {
+  if (!activeSourceTip) return;
+  if (activeSourceTip.pinned && !force) return;
+  activeSourceTip = null;
+  const tip = $('#source-tip');
+  if (tip) tip.hidden = true;
+}
+
+function togglePinnedSourceTip(el, panelId = null) {
+  const id = el?.dataset?.src;
+  if (!id) return;
+  if (activeSourceTip?.pinned && activeSourceTip.id === id) hideSourceTip(true);
+  else showSourceTip(el, true, panelId);
 }
 
 function renderTape(s) {
@@ -744,6 +998,9 @@ const isClosable = () => !NON_CLOSABLE.has(G.modal) && !(G.modal === 'legacy' &&
 
 export function openModal(name, data = null) {
   clearCasinoTimers();
+  hideSourceTip(true);
+  const ptip = $('#chart-pin-tip');
+  if (ptip) ptip.hidden = true;
   abandonArmed = false;
   G.modal = name;
   modalData = data;
@@ -827,7 +1084,8 @@ const MODALS = {
       <p>With leverage, a move against you of 1/leverage wipes your margin (<b>liquidation</b>). At 25x, that's a 4% move.</p>
       <p><b>Sectors move together.</b> Industrial, Tech, Finance, Crypto and Meme assets share part of their noise, and big news about one asset nudges its sector peers.
       The <b>mood</b> chip on the market panel (calm, euphoria, panic) changes volatility for everything at once.</p>
-      <p><b>Rumors lie.</b> Insider Whispers shows headlines before they happen, but about 3 in 10 asset rumors never come true. Higher ranks tell you how much to trust each one.</p>
+      <p><b>Public Chatter &amp; Insider Whispers:</b> Named-source asset rumors appear briefly in <b>Whispers</b> (~6 ticks / ~2.4s) for everyone before hitting the tape. <b>Insider Whispers</b> adds massive lead time (+10t / +18t / +26t) plus sector spillover targets, reliability &amp; direction badges, and exact confidence &amp; fake/real tilt. <b>Rug-dar</b> warns 25+ ticks before memecoin rugs. Open a trade on a visible rumor to earn <b>Source Read XP</b> for riding real calls or fading fake ones.</p>
+      <p><b>Chart Pins &amp; Regime Badge:</b> Event pins along the price line mark real moves (🚀 moon, ▲ pump, ▼ dump, 💀 rug, 📣 shill, ⚠️ boss) — hover any pin for details. The chart header badge shows active momentum or rug risk (enhanced by <b>Chart Astrology</b>).</p>
       <h3>The debt</h3>
       <p>Your creditor adds interest every day and wants a weekly payment. You can pay early and in any amount from the <b>Loan Shark</b> screen.
       If you can't pay when the deadline hits, they take all your cash, add a penalty, and you get a strike.</p>
@@ -840,7 +1098,7 @@ const MODALS = {
       that last for the run. Clearing an act or beating a boss week offers better ones.</p>
       <p>Every Act has a mandatory <b>boss week</b> climax: it triggers automatically by Week 3, when you pay debt down to &le;30% of the Act's starting debt, or when you attempt a full payoff (Creditor Final Stand lock).
       The Boss Banner tracks the live script timeline (Insider II+ reveals exact asset targets early). Survive the Boss Week deadline or pay off the remaining debt during Boss Week to defeat the boss for bonus XP, a Trophy, and a better Boon draft.</p>
-      <p>Rumors come from <b>named sources</b>. Each has a track record this run (✓ right / ✗ wrong). Some are reliable. Some are Chad.</p>
+      <p>Rumors come from <b>named sources</b>. Each has a track record this run (✓ right / ✗ wrong). Hover or click any source name in Whispers or Newswire to see their bio and live accuracy. Some are reliable. Some are Chad.</p>
       <h3>Daily run</h3>
       <p>Everybody gets the same seed each day (UTC): same market, archetype, modifier, boss targets and boon offers. Legacy perks are disabled so everyone starts on equal footing. One attempt per day. Your score is your <b>peak net worth</b>, ranked on the daily leaderboard.</p>
       <h3>Active trading &amp; controls</h3>

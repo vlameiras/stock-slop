@@ -181,6 +181,7 @@ describe('PRNG determinism & stream isolation', () => {
     assert.equal(loaded.boonOffer, null);
     assert.equal(loaded.boonRolls, 0);
     assert.deepEqual(loaded.sources, {});
+    assert.deepEqual(loaded.rumorReads, {});
     assert.equal(loaded.boss, null);
     assert.deepEqual(loaded.bossDone, {});
     assert.equal(loaded.weekInAct, 1);
@@ -192,14 +193,16 @@ describe('PRNG determinism & stream isolation', () => {
     assert.equal(loaded.stats.winStreak, 0);
     assert.equal(loaded.stats.bestStreak, 0);
 
-    // Migrating a snapshot with an older boonOffer lacking `rerolls` and existing streak stats
+    // Migrating a snapshot with an older boonOffer lacking `rerolls`, an asset lacking `markers`, and existing streak stats
     localStorage.setItem('stockslop.run.v1', JSON.stringify({
       ...legacyV2,
       boonOffer: { src: 'week', ids: ['windfall', 'freeday', 'xpboost'] },
+      assets: [{ sym: 'SLOP', name: 'SlopCorp Industries', kind: 'stock', sector: 'industrial', price: 42, anchor: 42, vol: 0.006, drift: 0.00015, history: [42], dayOpen: 42, regime: null }],
       stats: { ...legacyV2.stats, winStreak: 4, bestStreak: 7 },
     }));
     const withOffer = loadRun();
     assert.equal(withOffer.boonOffer.rerolls, 0);
+    assert.deepEqual(withOffer.assets[0].markers, []);
     assert.equal(withOffer.stats.winStreak, 4);
     assert.equal(withOffer.stats.bestStreak, 7);
 
