@@ -173,8 +173,8 @@ describe('Economy, deadlines, strikes, acts, bosses, and legacy', () => {
     assert.equal(foundGambler, true);
   });
 
-  it('handles clearAct transitions (Act 1 -> Act 2, Act 5 victory, and clearing during Boss Week)', () => {
-    // Act 1 -> Act 2
+  it('handles clearAct transitions (Final Stand boss gate, Act 1 -> Act 2, Act 5 victory, and clearing during Boss Week)', () => {
+    // Act 1 -> Act 2 (1st full-payoff attempt triggers Final Stand Boss Week; 2nd payoff defeats boss & clears act)
     const s = makeRun();
     s.cash = 50_000;
     pawn(s, 'ring');
@@ -182,25 +182,39 @@ describe('Economy, deadlines, strikes, acts, bosses, and legacy', () => {
 
     const cashBeforePay = s.cash;
     payDebt(s, s.debt);
+    assert.equal(s.actIdx, 0);
+    assert.ok(s.boss !== null && s.boss.act === 0);
+    assert.ok(s.debt > 0);
+
+    payDebt(s, s.debt);
     assert.equal(s.actIdx, 1);
     assert.equal(s.debt, ACTS[1].debt);
     assert.equal(s.cash, cashBeforePay - ACTS[0].debt + ACTS[1].loan);
     assert.deepEqual(s.pawned, {});
     assert.equal(s.weekInAct, 1);
     assert.equal(s.stats.actsCleared, 1);
+    assert.equal(s.stats.bossesBeaten, 1);
+    assert.deepEqual(s.stats.bossesDefeated, [0]);
     assert.ok(s.assets.some(a => a.sym === 'NVDUH'));
     assert.ok(s.assets.some(a => a.sym === 'RUGG'));
+    assert.ok(s.boonQueue.some(b => b.src === 'boss'));
     assert.ok(s.boonQueue.some(b => b.src === 'act'));
 
-    // Act 5 victory
+    // Act 5 victory (gated by Act 5 Boss Week when not yet beaten)
     const s5 = makeRun();
     s5.actIdx = 4;
     addAssetsForAct(s5);
     s5.debt = ACTS[4].debt;
     s5.cash = ACTS[4].debt + 1000;
     payDebt(s5, s5.debt);
+    assert.equal(s5.won, false);
+    assert.ok(s5.boss !== null && s5.boss.act === 4);
+
+    payDebt(s5, s5.debt);
     assert.equal(s5.won, true);
     assert.equal(s5.debt, 0);
+    assert.equal(s5.stats.bossesBeaten, 1);
+    assert.deepEqual(s5.stats.bossesDefeated, [4]);
     assert.equal(events.victory.length, 1);
 
     // Clearing during Boss Week
@@ -213,52 +227,58 @@ describe('Economy, deadlines, strikes, acts, bosses, and legacy', () => {
     payDebt(sBoss, sBoss.debt);
     assert.equal(sBoss.boss, null);
     assert.equal(sBoss.stats.bossesBeaten, 1);
+    assert.deepEqual(sBoss.stats.bossesDefeated, [0]);
     assert.equal(sBoss.actIdx, 1);
+    assert.ok(sBoss.boonQueue.some(b => b.src === 'boss'));
     assert.ok(sBoss.boonQueue.some(b => b.src === 'act'));
   });
 
   it('triggers and ends Boss Weeks under 7-day weeks accurately', () => {
     const s = makeRun();
-    // Week 1 & 2: never triggers even with <50% debt
+    // Week 1 & 2: does not trigger via maybeStartBoss while debt > 30%
     s.weekInAct = 1;
-    s.debt = ACTS[0].debt * 0.2;
-    maybeStartBoss(s);
+    s.debt = ACTS[0].debt * 0.4;
+    assert.equal(maybeStartBoss(s), false);
     assert.equal(s.boss, null);
 
     s.weekInAct = 2;
-    maybeStartBoss(s);
+    assert.equal(maybeStartBoss(s), false);
     assert.equal(s.boss, null);
 
-    // Week 3 with <= 50% debt: triggers
+    // Week 3 triggers even when debt > 50%
     s.weekInAct = 3;
-    maybeStartBoss(s);
+    s.debt = ACTS[0].debt * 0.9;
+    assert.equal(maybeStartBoss(s), true);
     assert.ok(s.boss !== null);
     assert.equal(s.boss.act, 0);
+    assert.ok(Array.isArray(s.boss.steps) && s.boss.steps.length > 0);
     assert.ok(s.events.some(e => e.src === 'boss'));
 
-    // endBoss(s, true) clears boss, removes boss events, increments bossesBeaten, grants 150 * (actIdx + 1) XP
+    // endBoss(s, true) clears boss, removes boss events, increments bossesBeaten, tracks bossesDefeated, grants XP
     const xpBefore = s.xp;
     endBoss(s, true);
     assert.equal(s.boss, null);
     assert.equal(s.events.some(e => e.src === 'boss'), false);
     assert.equal(s.stats.bossesBeaten, 1);
+    assert.deepEqual(s.stats.bossesDefeated, [0]);
     assert.ok(s.xp >= xpBefore || s.level > 1);
 
     // Does not re-trigger in the same act
     s.weekInAct = 4;
-    maybeStartBoss(s);
+    assert.equal(maybeStartBoss(s), false);
     assert.equal(s.boss, null);
 
-    // Week 4 triggers even if debt > 50%
+    // Week 3 triggers on high debt; missing deadline clears boss without victory rewards
     const s2 = makeRun();
-    s2.weekInAct = 4;
-    s2.debt = ACTS[0].debt * 0.9;
-    maybeStartBoss(s2);
+    s2.weekInAct = 3;
+    s2.debt = ACTS[0].debt * 0.95;
+    assert.equal(maybeStartBoss(s2), true);
     assert.ok(s2.boss !== null);
     endBoss(s2, false);
     assert.equal(s2.boss, null);
     assert.equal(s2.events.some(e => e.src === 'boss'), false);
     assert.equal(s2.stats.bossesBeaten, 0);
+    assert.deepEqual(s2.stats.bossesDefeated, []);
   });
 
   it('enforces paydayLoan, pawn, and extendDeadline limits', () => {

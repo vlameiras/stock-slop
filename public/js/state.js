@@ -1,6 +1,6 @@
 import { ACTS, ARCHETYPES, ASSETS, MODIFIERS, TICKS_PER_DAY } from './data.js';
 import { makeAsset } from './market.js';
-import { dueMul, modifier, weekDays } from './fx.js';
+import { buildBossSteps, dueMul, modifier, weekDays } from './fx.js';
 import { pick, randomSeed, withRng, hashStr } from './util.js';
 
 const RUN_KEY = 'stockslop.run.v1';
@@ -90,7 +90,7 @@ export function newRun(meta, opts = {}) {
     pawned: {},
     daily: { payday: 0, shill: 0, houseSpin: 0, freeUsed: false, casinoXp: 0 },
     casinoBoost: 0,
-    stats: { trades: 0, wins: 0, losses: 0, liquidations: 0, realized: 0, peakNetWorth: cash - a.debt, actsCleared: 0, casinoNet: 0, biggestWin: 0, bossesBeaten: 0, boonEarned: {} },
+    stats: { trades: 0, wins: 0, losses: 0, liquidations: 0, realized: 0, peakNetWorth: cash - a.debt, actsCleared: 0, casinoNet: 0, biggestWin: 0, bossesBeaten: 0, bossesDefeated: [], boonEarned: {} },
     selected: 'SLOP',
     over: false,
     won: false,
@@ -130,6 +130,26 @@ export function migrate(s) {
   s.casinoBoost ||= 0;
   s.stats ||= {};
   s.stats.bossesBeaten ||= 0;
+  if (!Array.isArray(s.stats.bossesDefeated)) {
+    const doneActs = Object.keys(s.bossDone)
+      .map(Number)
+      .filter(i => Number.isInteger(i) && i >= 0 && i < ACTS.length && s.bossDone[i] && !(s.boss && s.boss.act === i))
+      .sort((a, b) => a - b);
+    s.stats.bossesDefeated = s.stats.bossesBeaten > 0 ? doneActs.slice(0, s.stats.bossesBeaten) : [];
+  } else {
+    s.stats.bossesDefeated = [...new Set(s.stats.bossesDefeated.filter(i => Number.isInteger(i) && i >= 0 && i < ACTS.length))];
+  }
+  if (s.boss && !Array.isArray(s.boss.steps)) {
+    const startT = s.boss.startT ?? s.t ?? 0;
+    const built = buildBossSteps(s, s.boss.act, startT);
+    const pendingBossEvents = (s.events || []).filter(e => e.src === 'boss');
+    s.boss.steps = built.map(({ day: d, fireAt, hint, sym, sector }) => {
+      const stillPending = pendingBossEvents.some(e => e.fireAt === fireAt && (e.sym ?? null) === sym && (e.sector ?? null) === sector)
+        || pendingBossEvents.some(e => e.fireAt === fireAt);
+      const fired = fireAt <= (s.t ?? 0) && !stillPending;
+      return { day: d, fireAt, hint, sym, sector, fired };
+    });
+  }
   s.stats.boonEarned ||= {};
   return s;
 }

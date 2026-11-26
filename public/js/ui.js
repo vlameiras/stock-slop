@@ -9,10 +9,10 @@ import {
   openPosition, partialClosePosition, shortBanned, tpSlPrices, trailingStopPrice,
 } from './trading.js';
 import {
-  canHouseSpin, coinFlip, dailyInterestSaved, extendDeadline, houseSpinStake, idleLine, interestRate, pawn, payDebt, paydayAmount, paydayLoan, PAIR_PAY, REELS, shill, shillCap, shillsLeft, spinSlots, strikeJackpotMin,
+  canHouseSpin, coinFlip, dailyInterestSaved, extendDeadline, finalStandFloor, houseSpinStake, idleLine, interestRate, pawn, payDebt, paydayAmount, paydayLoan, PAIR_PAY, REELS, shill, shillCap, shillsLeft, spinSlots, strikeJackpotMin,
 } from './economy.js';
 import { actPassive, archetype, boon, bossDef, fakeShift, hasSourceIntel, longProfitTax, modifier, weekDays } from './fx.js';
-import { bossStepDays } from './boss.js';
+import { bossClimaxThreshold, bossRuleLabels, bossStepDays, isBossStepSymVisible } from './boss.js';
 import { boonSynergies, currentOffer, ownedSynergyTags, rerollBoon, rerollCost, skipBoon, takeBoon } from './boons.js';
 import { dailyDate, dailyResult, dailySeed, fetchBoard, submitScore } from './daily.js';
 import { isMuted, play, setMuted } from './audio.js';
@@ -27,6 +27,7 @@ let hooks = {};           // provided by main: newRun(), endRun(reason)
 let marketKey = '';
 let positionsKey = '';
 let newsKey = '';
+let bossHudKey = '';
 let lastTape = -99;
 let tpPct = 0;
 let slPct = 0;
@@ -47,6 +48,14 @@ export function initUI(h) {
   $('#menu').addEventListener('click', e => {
     const b = e.target.closest('button[data-modal]');
     if (b) openModal(b.dataset.modal);
+  });
+  $('#boss-hud')?.addEventListener('click', e => {
+    const modalBtn = e.target.closest('button[data-modal]');
+    if (modalBtn) { openModal(modalBtn.dataset.modal); return; }
+    const stepEl = e.target.closest('[data-sym]');
+    if (!stepEl || !G.s) return;
+    G.s.selected = stepEl.dataset.sym;
+    render();
   });
   const muteBtn = $('#btn-mute');
   const paintMute = () => { muteBtn.textContent = isMuted() ? '🔇' : '🔊'; muteBtn.title = isMuted() ? 'Sound off' : 'Sound on'; };
@@ -309,7 +318,15 @@ export function initUI(h) {
   });
   bus.on('creditorSays', showComms);
   bus.on('bossStart', data => { pulseBody('flash-bad', 800); openModal('boss', data); });
-  bus.on('bossBeaten', () => pulseBody('flash', 800));
+  bus.on('bossBeaten', payload => {
+    pulseBody('flash', 800);
+    const def = payload?.def || payload;
+    if (def?.name) {
+      const actIdx = payload?.actIdx;
+      const tail = actIdx != null && actIdx < ACTS.length - 1 ? ' Boss Boon unlocked!' : ' Capitalism falls!';
+      showToast(`🏆 BOSS DEFEATED: ${def.name}!${tail}`, 'boss-win');
+    }
+  });
   bus.on('victory', () => openModal('victory'));
   bus.on('gameOver', () => openModal('gameOver'));
 }
@@ -341,7 +358,7 @@ export function resetUI() {
   const pinTip = $('#chart-pin-tip');
   if (pinTip) pinTip.hidden = true;
   abandonArmed = false;
-  marketKey = positionsKey = newsKey = '';
+  marketKey = positionsKey = newsKey = bossHudKey = chipsKey = '';
   lastTape = -99;
   tpPct = 0;
   slPct = 0;
@@ -358,6 +375,7 @@ export function render() {
   const s = G.s;
   if (!s) return;
   renderTop(s);
+  renderBossHud(s);
   renderMarket(s);
   renderChart(s);
   renderTrade();
@@ -413,6 +431,77 @@ function renderChips(s) {
     total ? `<button class="chip-boons" data-modal="build" title="Your boons">${owned.slice(0, 6).map(b => `<span class="ic">${b.icon}</span>`).join('')}${owned.length > 6 ? '…' : ''} ×${total}</button>` : '',
   ].join('');
   if (html !== chipsKey) { chipsKey = html; $('#hud-chips').innerHTML = html; }
+}
+
+function getBossSteps(s, def) {
+  if (Array.isArray(s.boss?.steps)) return s.boss.steps;
+  const startT = s.boss?.startT ?? s.t ?? 0;
+  const days = bossStepDays(s, def);
+  return def.script.map((st, i) => ({
+    day: days[i],
+    fireAt: startT + days[i] * TICKS_PER_DAY,
+    hint: st.hint,
+    sym: null,
+    sector: st.sector ?? null,
+    fired: !!(s.boss && startT + days[i] * TICKS_PER_DAY <= s.t),
+  }));
+}
+
+function renderBossHud(s) {
+  const hud = $('#boss-hud');
+  if (!hud) return;
+  const def = !s.over && !s.won ? bossDef(s) : null;
+  if (!def) {
+    if (bossHudKey !== 'hidden') {
+      bossHudKey = 'hidden';
+      hud.hidden = true;
+      hud.innerHTML = '';
+    }
+    return;
+  }
+  const a = act(s);
+  const rules = bossRuleLabels(def);
+  const steps = getBossSteps(s, def);
+  const nextIdx = steps.findIndex(st => !st.fired);
+  const timelineHtml = steps.map((st, i) => {
+    const remTicks = Math.max(0, st.fireAt - s.t);
+    const remDays = (remTicks / TICKS_PER_DAY).toFixed(1);
+    const cls = st.fired ? 'done' : i === nextIdx ? (remTicks <= TICKS_PER_DAY ? 'next imminent' : 'next') : 'pending';
+    const marker = st.fired ? '✓' : i === nextIdx ? `▶ in ${remDays}d` : `○ D${st.day}`;
+    const showSym = isBossStepSymVisible(s, st);
+    const symPart = showSym ? ` <b class="sym-jump">$${esc(st.sym)}</b>` : '';
+    const symAttr = showSym ? ` data-sym="${esc(st.sym)}" title="Click to view $${esc(st.sym)}"` : '';
+    return `<span class="boss-step ${cls}${showSym ? ' clickable' : ''}"${symAttr}><span>${marker}</span> ${esc(st.hint)}${symPart}</span>`;
+  }).join('');
+  const due = dueRemaining(s);
+  const left = Math.max(0, daysUntilDeadline(s)).toFixed(1);
+  const goalText = due > 0
+    ? `Pay <b>${fmtMoney(due)}</b> in <b>${left}d</b> (or clear ${fmtMoney(s.debt)})`
+    : `Due PAID ✓ · Survive <b>${left}d</b> (or clear ${fmtMoney(s.debt)})`;
+  const html = `
+    <div class="boss-hud-id"><span class="face">${a.face}</span><span>⚠ BOSS WEEK · ${esc(def.name)}</span></div>
+    ${rules.length ? `<div class="boss-rules">${rules.map(r => `<span class="boss-rule">${esc(r)}</span>`).join('')}</div>` : ''}
+    <div class="boss-timeline">${timelineHtml}</div>
+    <div class="boss-goal"><span>${goalText}</span><button class="btn primary boss-pay-btn" data-modal="shark">Pay</button></div>`;
+  hud.hidden = false;
+  if (html !== bossHudKey) {
+    bossHudKey = html;
+    hud.innerHTML = html;
+  }
+}
+
+function renderBossTimelineList(s, def) {
+  const steps = getBossSteps(s, def);
+  const nextIdx = steps.findIndex(st => !st.fired);
+  return `<ul class="boss-timeline-list">${steps.map((st, i) => {
+    const remTicks = Math.max(0, st.fireAt - s.t);
+    const remDays = (remTicks / TICKS_PER_DAY).toFixed(1);
+    const cls = st.fired ? 'done' : i === nextIdx ? (remTicks <= TICKS_PER_DAY ? 'next imminent' : 'next') : 'pending';
+    const tag = st.fired ? '✓ FIRED' : i === nextIdx ? `▶ IN ${remDays}d` : `○ DAY ${st.day}`;
+    const showSym = isBossStepSymVisible(s, st);
+    const symPart = showSym ? ` — <b class="sym-jump">$${esc(st.sym)}</b>` : '';
+    return `<li class="${cls}"><span class="boss-step-tag">${tag}</span><span>${esc(st.hint)}${symPart}</span></li>`;
+  }).join('')}</ul>`;
 }
 
 function renderMarket(s) {
@@ -993,8 +1082,8 @@ const MODALS = {
       <h3>Boons, modifiers and boss weeks</h3>
       <p>Runs can roll one <b>modifier</b> (a twist like "Eternal Bull" or "Fake News Era"). It is optional: switch it off on the intro screen and the game remembers (the Daily always uses its modifier). Each time you make a payment you pick <b>1 of 3 boons</b>
       that last for the run. Clearing an act or beating a boss week offers better ones.</p>
-      <p>Once per act, near the end, the creditor starts a <b>boss week</b>: a scripted event with its own rules (higher interest, fee hikes, a shorting ban...).
-      The intro shows what is coming. Make the payment that week to beat it.</p>
+      <p>Every Act has a mandatory <b>boss week</b> climax: it triggers automatically by Week 3, when you pay debt down to &le;30% of the Act's starting debt, or when you attempt a full payoff (Creditor Final Stand lock).
+      The Boss Banner tracks the live script timeline (Insider II+ reveals exact asset targets early). Survive the Boss Week deadline or pay off the remaining debt during Boss Week to defeat the boss for bonus XP, a Trophy, and a better Boon draft.</p>
       <p>Rumors come from <b>named sources</b>. Each has a track record this run (✓ right / ✗ wrong). Hover or click any source name in Whispers or Newswire to see their bio and live accuracy. Some are reliable. Some are Chad.</p>
       <h3>Daily run</h3>
       <p>Everybody gets the same seed each day (UTC): same market, archetype, modifier, boss targets and boon offers. Legacy perks are disabled so everyone starts on equal footing. One attempt per day. Your score is your <b>peak net worth</b>, ranked on the daily leaderboard.</p>
@@ -1044,10 +1133,26 @@ const MODALS = {
     const due = dueRemaining(s);
     const pay = Math.min(s.cash, s.debt);
     const pd = paydayAmount(s);
+    const boss = bossDef(s);
+    const floor = finalStandFloor(s);
+    const climax = bossClimaxThreshold(s);
+    const gateBox = boss
+      ? `<div class="boss-gate-box active"><b>⚠ FINAL SHOWDOWN ACTIVE: ${esc(boss.name)}</b><div>Pay off your remaining <b>${fmtMoney(s.debt)}</b> debt now to defeat ${esc(a.creditor)} and claim Boss Victory rewards!</div></div>`
+      : floor > 0
+        ? `<div class="boss-gate-box"><b>⚠ Boss Showdown Gate</b><div>Pay down to <b>${fmtMoney(climax)}</b> (30% of act debt) to trigger <b>${esc(a.creditor)}'s Final Showdown</b>! Attempting a full payoff clamps debt at <b>${fmtMoney(floor)}</b> to start Boss Week.</div></div>`
+        : '';
+    const hitsFloor = floor > 0 && pay > 0 && s.debt - pay <= 0.01;
+    const clampedPay = hitsFloor ? Math.max(0, s.debt - floor) : pay;
+    const payAllLabel = hitsFloor
+      ? (clampedPay > 0 ? `Pay ${fmtMoney(clampedPay)} → Trigger Boss` : 'Trigger Boss Showdown')
+      : boss && pay >= s.debt - 0.01 && pay > 0
+        ? `Pay ALL & Beat Boss (${fmtMoney(pay)})`
+        : `Pay ALL cash (${fmtMoney(pay)})`;
     return `
       <div class="shark-head"><div class="shark-face">${a.face}</div>
         <div><h1>${esc(a.title)}</h1><p class="lead">"${esc(idleLine(s))}"</p></div></div>
       ${a.passive ? `<div class="passive-box"><b>Act ${s.actIdx + 1} Rule · ${esc(a.passive.name)}:</b> ${esc(a.passive.desc)}</div>` : ''}
+      ${gateBox}
       <div class="kv">
         <div><label>Total debt</label><b class="down">${fmtMoney(s.debt)}</b></div>
         <div><label>Interest / day</label><b>${(interestRate(s) * 100).toFixed(2)}%</b></div>
@@ -1058,7 +1163,7 @@ const MODALS = {
       <div class="row">
         <button class="btn primary" data-act="pay" data-amt="${due}" ${due > 0 && s.cash >= due ? '' : 'disabled'}>Pay weekly due</button>
         <button class="btn" data-act="pay" data-amt="${pay / 2}" ${pay > 0 ? '' : 'disabled'}>Pay 50% of cash</button>
-        <button class="btn" data-act="pay" data-amt="${pay}" ${pay > 0 ? '' : 'disabled'}>Pay ALL cash (${fmtMoney(pay)})</button>
+        <button class="btn" data-act="pay" data-amt="${pay}" ${pay > 0 ? '' : 'disabled'}>${payAllLabel}</button>
         <input type="number" id="pay-custom" min="0" step="any" placeholder="custom $" />
         <button class="btn" data-act="pay-custom">Pay</button>
       </div>
@@ -1151,23 +1256,23 @@ const MODALS = {
   boss(s, d) {
     const def = d?.def || bossDef(s);
     if (!def) return '<h1>No boss</h1>';
-    const days = bossStepDays(s, def);
-    const fx = def.fx || {};
-    const rules = [
-      fx.interestMul && `Interest ×${fx.interestMul}`, fx.feeMul && `Trading fees ×${fx.feeMul}`, fx.volMul && `Volatility ×${fx.volMul}`,
-      fx.levCap && `Leverage capped at ${fx.levCap}x`, fx.shortBan && 'Short selling banned',
-    ].filter(Boolean);
+    const rules = bossRuleLabels(def);
+    const due = dueRemaining(s);
+    const goalLine = due > 0
+      ? `Make this week's payment (${fmtMoney(due)})`
+      : `Weekly payment done ✓ — survive until Day ${s.deadlineDay}`;
+    const tag = d?.fromPay ? '⚠ FINAL SHOWDOWN · TRIGGERED BY DEBT PAYDOWN' : '⚠ BOSS WEEK';
     return `
       <div class="shark-head"><div class="shark-face">${act(s).face}</div>
-        <div><div class="modal-tag" style="border-color:var(--down);color:var(--down)">⚠ BOSS WEEK</div>
+        <div><div class="modal-tag" style="border-color:var(--down);color:var(--down)">${tag}</div>
         <h1>${esc(def.name)}</h1><p class="lead">${esc(def.line)}</p></div></div>
       <div class="boss-banner">
         <b>${esc(def.blurb)}</b>
-        ${rules.length ? `<ul>${rules.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : ''}
-        <h3 style="margin-top:12px">What is coming</h3>
-        <ul>${def.script.map((x, i) => `<li><b>Day ${days[i]}:</b> ${esc(x.hint)}</li>`).join('')}</ul>
+        ${rules.length ? `<div class="boss-rules" style="margin-top:8px">${rules.map(r => `<span class="boss-rule">${esc(r)}</span>`).join('')}</div>` : ''}
+        <h3 style="margin-top:12px">Script timeline</h3>
+        ${renderBossTimelineList(s, def)}
       </div>
-      <p>Make this week's payment (${fmtMoney(s.weeklyDue)}) to beat it. You get bonus XP and a better boon.</p>
+      <p>${goalLine} OR pay off your remaining debt (${fmtMoney(s.debt)}) to beat it. You get bonus XP, a Trophy, and a better boon.</p>
       <div class="row"><button class="btn primary" data-act="close">Bring it on</button></div>`;
   },
 
@@ -1176,6 +1281,8 @@ const MODALS = {
     const m = modifier(s);
     const passive = actPassive(s);
     const boss = bossDef(s);
+    const bossRules = boss ? bossRuleLabels(boss) : [];
+    const defeated = Array.isArray(s.stats?.bossesDefeated) ? s.stats.bossesDefeated : [];
     const owned = BOONS.filter(b => boon(s, b.id) > 0);
     const earnedMap = s.stats?.boonEarned || {};
     const maxEarned = Math.max(0, ...owned.map(b => earnedMap[b.id] || 0));
@@ -1185,7 +1292,17 @@ const MODALS = {
       ${archBox(ar)}
       ${passive.name ? `<div class="passive-box"><b>${act(s).face} Act ${s.actIdx + 1} Rule · ${esc(passive.name)}</b><div class="muted">${esc(passive.desc)}</div></div>` : ''}
       ${m.id ? `<div class="modbox"><b>${m.icon} ${esc(m.name)}</b><div class="muted">${esc(m.desc)}</div></div>` : ''}
-      ${boss ? `<div class="boss-banner"><b>⚠ BOSS WEEK: ${esc(boss.name)}</b><div>${esc(boss.blurb)}</div></div>` : ''}
+      ${boss ? `<div class="boss-banner">
+        <b>⚠ BOSS WEEK: ${esc(boss.name)}</b>
+        <div>${esc(boss.blurb)}</div>
+        ${bossRules.length ? `<div class="boss-rules" style="margin-top:8px">${bossRules.map(r => `<span class="boss-rule">${esc(r)}</span>`).join('')}</div>` : ''}
+        <h3 style="margin-top:10px">Live boss timeline</h3>
+        ${renderBossTimelineList(s, boss)}
+      </div>` : ''}
+      <h3>Boss Trophies (${defeated.length}/${BOSSES.length})</h3>
+      ${defeated.length
+        ? `<div class="trophy-row">${defeated.map(i => `<span class="trophy-badge">${ACTS[i]?.face || '🏆'} Act ${i + 1}: ${esc(BOSSES[i]?.name || 'Boss')}</span>`).join('')}</div>`
+        : '<p class="muted">None yet. Beat an Act\'s Boss Week to claim its trophy.</p>'}
       <h3>Boons (${owned.reduce((n, b) => n + boon(s, b.id), 0)})</h3>
       ${owned.length ? `<div class="build-list">${owned.map(b => {
         const cnt = boon(s, b.id);
@@ -1284,6 +1401,7 @@ const MODALS = {
     return `
       <h1>💰 DEBT CLEARED!</h1>
       <p class="lead">${esc(d.prev.creditor)} has been paid in full. For about five minutes you are free.</p>
+      ${d?.bossDefeated ? `<div class="boss-banner" style="border-color:var(--gold);background:rgba(255,204,51,0.08)"><b>🏆 BOSS DEFEATED: ${esc(d.bossDefeated.name)}</b><div>You crushed ${esc(d.prev.creditor)}'s final stand. Bonus XP, a Boss Trophy, and a Boss Boon draft await!</div></div>` : ''}
       <div class="shark-head"><div class="shark-face">${d.next.face}</div>
         <div><h3 style="margin-top:0">Act ${s.actIdx + 1}: ${esc(d.next.title)}</h3><p>${esc(d.next.intro)}</p></div></div>
       ${d.next.passive ? `<div class="passive-box"><b>New Act Rule · ${esc(d.next.passive.name)}:</b> ${esc(d.next.passive.desc)}</div>` : ''}
@@ -1323,12 +1441,24 @@ function sharkInterestHint(s, amt) {
     ? ' · ⚡ Pay weekly due ≥2d early for +15 XP'
     : '';
   if (!(amt > 0)) return earlyHint ? earlyHint.slice(3) : '';
-  return `Paying ${fmtMoney(amt)} saves ~${fmtMoney(dailyInterestSaved(s, amt))}/day in interest${earlyHint}`;
+  const floor = finalStandFloor(s);
+  if (floor > 0 && s.debt - amt <= 0.01) {
+    const clamped = Math.max(0, s.debt - floor);
+    return clamped > 0
+      ? `Paying ${fmtMoney(clamped)} (clamped to ${fmtMoney(floor)} Final Stand floor) triggers ${esc(act(s).creditor)}'s Boss Week and saves ~${fmtMoney(dailyInterestSaved(s, clamped))}/day${earlyHint}`
+      : `Debt is at the Final Stand floor (${fmtMoney(floor)}) — paying triggers ${esc(act(s).creditor)}'s Boss Week!`;
+  }
+  const bossNote = floor > 0 && s.debt - amt <= bossClimaxThreshold(s)
+    ? ` · ⚠ Triggers ${esc(act(s).creditor)}'s Boss Week!`
+    : '';
+  return `Paying ${fmtMoney(amt)} saves ~${fmtMoney(dailyInterestSaved(s, amt))}/day in interest${earlyHint}${bossNote}`;
 }
 
 function statsBlock(s) {
   const st = s.stats;
   const ar = archetype(s);
+  const defeated = Array.isArray(st.bossesDefeated) ? st.bossesDefeated : [];
+  const trophyIcons = defeated.length ? ` (${defeated.map(i => ACTS[i]?.face || '🏆').join('')})` : '';
   return `<div class="stats">
     <div class="wide"><label>Archetype</label><b>${ar?.id ? `${ar.icon} ${esc(ar.name)}` : '—'}</b></div>
     <div><label>Days survived</label><b>${day(s)}</b></div>
@@ -1340,7 +1470,7 @@ function statsBlock(s) {
     <div><label>Trades (W/L)</label><b>${st.trades} (${st.wins}/${st.losses})</b></div>
     <div><label>Liquidations</label><b class="down">${st.liquidations}</b></div>
     <div><label>Casino net</label><b class="${st.casinoNet >= 0 ? 'up' : 'down'}">${fmtMoney(st.casinoNet, { sign: true })}</b></div>
-    <div><label>Bosses beaten</label><b>${st.bossesBeaten || 0}</b></div>
+    <div><label>Bosses beaten</label><b>${st.bossesBeaten || 0}${trophyIcons}</b></div>
     <div><label>Boons</label><b>${Object.values(s.boons || {}).reduce((x, y) => x + y, 0)}</b></div>
     <div><label>Modifier</label><b>${modifier(s).id ? modifier(s).icon + ' ' + esc(modifier(s).name) : '—'}</b></div>
   </div>`;
