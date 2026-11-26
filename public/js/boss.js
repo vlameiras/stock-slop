@@ -1,73 +1,86 @@
 // Boss weeks: once per act, near the end, the creditor makes a scripted move.
-import { ACTS, BOSSES, SECTOR_NAMES, TICKS_PER_DAY, WEEK_DAYS } from './data.js';
-import { weekDays } from './fx.js';
+import { ACTS, BOSSES } from './data.js';
+import { bossStepDays, buildBossSteps, weekDays } from './fx.js';
+import { day } from './state.js';
 import { gainXP } from './progression.js';
 import { pushNews } from './market.js';
-import { bus, fill, hashStr, pick, withRng } from './util.js';
+import { bus, toast } from './util.js';
 
-export function bossStepDays(s, def) {
-  const wDays = weekDays(s);
-  if (wDays >= WEEK_DAYS) return def.script.map(step => step.day);
-  const maxDay = Math.max(1, wDays - 1);
-  const days = def.script.map(step =>
-    Math.min(maxDay, Math.max(1, Math.round((step.day / (WEEK_DAYS - 1)) * maxDay)))
-  );
-  for (let i = 1; i < days.length; i++) {
-    if (days[i] <= days[i - 1]) days[i] = Math.min(maxDay, days[i - 1] + 1);
-  }
-  for (let i = days.length - 2; i >= 0; i--) {
-    if (days[i] >= days[i + 1]) days[i] = Math.max(1, days[i + 1] - 1);
-  }
-  return days;
+export { bossStepDays };
+
+export const BOSS_CLIMAX_DEBT_FRAC = 0.30;
+export const BOSS_FINAL_STAND_FRAC = 0.10;
+
+export const bossClimaxThreshold = s => {
+  const a = ACTS[s.actIdx];
+  return a ? Math.round(a.debt * BOSS_CLIMAX_DEBT_FRAC) : 0;
+};
+
+export function bossRuleLabels(def) {
+  const fx = def?.fx || {};
+  return [
+    fx.interestMul && `Interest ×${fx.interestMul}`,
+    fx.feeMul && `Fees ×${fx.feeMul}`,
+    fx.volMul && `Volatility ×${fx.volMul}`,
+    fx.levCap && `Max leverage ${fx.levCap}x`,
+    fx.shortBan && 'Shorting banned',
+  ].filter(Boolean);
 }
 
-// Starts when you've been at it for 3+ weeks and have halved the debt, or at the latest in week 4.
-export function maybeStartBoss(s) {
+// Strict Insider II+ gate (or already fired); never use hasSourceIntel(s) so Whistleblower at Insider I sees no spoilers.
+export const isBossStepSymVisible = (s, step) => !!(step?.sym && (step.fired || (s.skills?.insider || 0) >= 2));
+
+// Mandatory act climax: starts in week 3+, or whenever debt drops to <= 30% of the act's starting debt.
+export function maybeStartBoss(s, opts = {}) {
   const def = BOSSES[s.actIdx];
-  if (!def || s.boss || s.bossDone[s.actIdx] || s.won) return;
-  const half = s.debt <= ACTS[s.actIdx].debt * 0.5;
-  if (!((s.weekInAct >= 3 && half) || s.weekInAct >= 4)) return;
-  startBoss(s, def);
+  if (!def || s.boss || s.bossDone?.[s.actIdx] || s.won || s.over) return false;
+  const climax = s.debt <= ACTS[s.actIdx].debt * BOSS_CLIMAX_DEBT_FRAC;
+  if (!(s.weekInAct >= 3 || climax)) return false;
+  return startBoss(s, def, opts);
 }
 
-function startBoss(s, def) {
-  s.boss = { act: s.actIdx, startT: s.t };
-  s.bossDone[s.actIdx] = true;
-  const days = bossStepDays(s, def);
-  // Targets are rolled from the run seed, so a Daily run has the same boss targets for everyone.
-  withRng(hashStr(`${s.seed}:boss:${s.actIdx}`), () => {
-    let prev = null;
-    def.script.forEach((step, idx) => {
-      const d = days[idx];
-      const a = pickTarget(s, step.target, prev);
-      prev = a;
-      const text = (a ? fill(step.text, a) : step.text).replaceAll('{sector}', SECTOR_NAMES[step.sector] || '');
-      s.events.push({
-        id: s.t + d / 100, fireAt: s.t + d * TICKS_PER_DAY, type: step.type,
-        sym: a?.sym ?? null, sector: step.sector ?? null, text, fake: false, conf: 0.99, src: 'boss',
-      });
+export function startBoss(s, def, opts = {}) {
+  if (!def || s.boss) return false;
+  const built = buildBossSteps(s, s.actIdx, s.t);
+  s.boss = {
+    act: s.actIdx,
+    startT: s.t,
+    steps: built.map(({ day: d, fireAt, hint, sym, sector, fired }) => ({ day: d, fireAt, hint, sym, sector, fired })),
+  };
+  (s.bossDone ||= {})[s.actIdx] = true;
+  s.deadlineDay = Math.max(s.deadlineDay, day(s) + weekDays(s));
+  for (const st of built) {
+    s.events.push({
+      id: s.t + st.day / 100,
+      fireAt: st.fireAt,
+      type: st.type,
+      sym: st.sym,
+      sector: st.sector,
+      text: st.text,
+      fake: false,
+      conf: 0.99,
+      src: 'boss',
     });
-  });
+  }
   pushNews(s, `⚠️ BOSS WEEK: "${def.name}". ${def.blurb}`, 'bad', null, 'boss');
-  bus.emit('bossStart', { def, act: ACTS[s.actIdx] });
+  bus.emit('bossStart', { def, act: ACTS[s.actIdx], fromPay: !!opts.fromPay });
+  return true;
 }
 
-function pickTarget(s, target, prev) {
-  if (!target) return null;
-  if (target === 'prev' && prev) return prev;
-  const pool = s.assets.filter(a => target === 'any' || target === 'prev' || a.kind === target);
-  return pick(pool.length ? pool : s.assets);
-}
-
-// Called when the boss week's deadline resolves (survived = you made the payment).
+// Called when the boss week's deadline resolves or debt is paid off during the Boss Week.
 export function endBoss(s, survived) {
   if (!s.boss) return;
-  const def = BOSSES[s.boss.act];
+  const actIdx = s.boss.act;
+  const def = BOSSES[actIdx];
   s.boss = null;
   s.events = s.events.filter(e => e.src !== 'boss'); // anything unscripted-yet is cancelled
   if (!survived) return;
-  s.stats.bossesBeaten++;
-  gainXP(s, 150 * (s.actIdx + 1));
-  pushNews(s, `You survived "${def.name}". Bonus XP and a better boon.`, 'good', null, 'boss');
-  bus.emit('bossBeaten', def);
+  s.stats.bossesBeaten = (s.stats.bossesBeaten || 0) + 1;
+  const defeated = (s.stats.bossesDefeated ||= []);
+  if (!defeated.includes(actIdx)) defeated.push(actIdx);
+  const xp = 150 * (actIdx + 1);
+  gainXP(s, xp);
+  toast(`🏆 BOSS DEFEATED: "${def.name}"! +${xp} XP`, 'level');
+  pushNews(s, `You beat "${def.name}". Bonus XP and a better boon.`, 'good', null, 'boss');
+  bus.emit('bossBeaten', { def, actIdx, act: ACTS[actIdx], xp });
 }

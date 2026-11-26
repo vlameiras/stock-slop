@@ -148,6 +148,12 @@ function spillover(s, a, dir) {
 }
 
 function fireEvent(s, e) {
+  if (e.src === 'boss' && Array.isArray(s.boss?.steps)) {
+    const step = s.boss.steps.find(st => !st.fired && st.fireAt === e.fireAt && st.sym === (e.sym ?? null) && st.sector === (e.sector ?? null))
+      || s.boss.steps.find(st => !st.fired && st.fireAt === e.fireAt)
+      || s.boss.steps.find(st => !st.fired);
+    if (step) step.fired = true;
+  }
   const a = e.sym && s.assets.find(x => x.sym === e.sym);
   if (e.fake) {
     // the rumor never happened; if you traded on it, that's on you
