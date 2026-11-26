@@ -321,8 +321,18 @@ kbd {
 .kv label { display: block; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; }
 .kv b { font-size: 16px; }
 .pawn { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-.pawn .btn { text-align: left; }
-.pawn small { display: block; color: var(--muted); font-weight: 400; font-size: 11px; }
+.pawn-card {
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 5px;
+}
+.pawn-card.pawned { border-color: rgba(255, 176, 32, 0.45); background: rgba(255, 176, 32, 0.04); }
+.pawn-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 13px; }
+.pawn-val { color: var(--gold); font-weight: 800; }
+.pawn-flavor { font-size: 11px; color: var(--muted); }
+.pawn-curse { font-size: 11px; color: var(--down); }
+.pawn-passive { font-size: 11px; color: var(--up); }
+.pawn-locked { font-size: 11px; color: var(--up); font-weight: 700; margin-top: 2px; }
+.pawn-card .btn { width: 100%; text-align: center; margin-top: auto; }
 .modal input[type=number] {
   background: var(--bg); border: 1px solid var(--line); border-radius: 6px; color: var(--text);
   font: 600 14px var(--mono); padding: 7px 10px; width: 150px;
@@ -400,6 +410,19 @@ kbd {
 }
 .boon-card.cursed:hover { border-color: var(--gold); }
 .btn.tab-btn { border-color: var(--amber); color: var(--amber); }
+
+/* ---------- dilemma encounters ---------- */
+.enc-choices { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.enc-choice {
+  background: var(--panel-2); border: 2px solid var(--line); border-radius: 12px; padding: 12px 14px;
+  text-align: left; display: flex; flex-direction: column; gap: 4px; transition: transform 0.12s, border-color 0.12s;
+}
+.enc-choice:not(:disabled):hover { transform: translateY(-2px); border-color: var(--gold); }
+.enc-choice.locked { opacity: 0.48; }
+.enc-choice-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 14px; }
+.enc-req { font-size: 11px; color: var(--amber); font-weight: 700; }
+.enc-good { font-size: 12px; color: var(--up); }
+.enc-risk { font-size: 12px; color: var(--amber); }
 .build-list { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
 .build-item { background: var(--panel-2); border-radius: 8px; padding: 8px 10px; font-size: 12px; }
 .build-item b { font-size: 13px; }
@@ -648,6 +671,7 @@ body.paused main { filter: saturate(0.4) brightness(0.8); }
 }
 @media (max-width: 640px) {
   .kv { grid-template-columns: repeat(2, 1fr); }
+  .pawn { grid-template-columns: 1fr; }
   #boss-hud { padding: 8px 12px; gap: 6px 10px; }
   .boss-step { font-size: 10px; padding: 2px 6px; }
 }

@@ -9,11 +9,12 @@ import {
   openPosition, partialClosePosition, shortBanned, tpSlPrices, trailingStopPrice,
 } from './trading.js';
 import {
-  canHouseSpin, coinFlip, dailyInterestSaved, extendDeadline, finalStandFloor, houseSpinStake, idleLine, interestRate, pawn, payDebt, paydayAmount, paydayLoan, PAIR_PAY, REELS, shill, shillCap, shillsLeft, spinSlots, strikeJackpotMin,
+  buyBackCost, buyBackPawn, canHouseSpin, coinFlip, dailyInterestSaved, extendDeadline, finalStandFloor, houseSpinStake, idleLine, interestRate, pawn, payDebt, paydayAmount, paydayLoan, PAIR_PAY, REELS, shill, shillCap, shillsLeft, spinSlots, strikeJackpotMin,
 } from './economy.js';
-import { actPassive, archetype, boon, bossDef, fakeShift, hasSourceIntel, longProfitTax, modifier, weekDays } from './fx.js';
+import { actPassive, activeTempFx, activeWinBoost, archetype, boon, bossDef, fakeShift, hasSourceIntel, isShameless, longProfitTax, modifier, paydayDebtMul, weekDays } from './fx.js';
 import { bossClimaxThreshold, bossRuleLabels, bossStepDays, isBossStepSymVisible } from './boss.js';
 import { boonSynergies, currentOffer, ownedSynergyTags, rerollBoon, rerollCost, skipBoon, takeBoon } from './boons.js';
+import { currentEncounter, encounterChoices, ENCOUNTERS, resolveEncounter } from './encounters.js';
 import { dailyDate, dailyResult, dailySeed, fetchBoard, submitScore } from './daily.js';
 import { isMuted, play, setMuted } from './audio.js';
 import { buyPerk, buySkill, legacyForRun, perkStatus, skillStatus, toRoman, xpNeeded } from './progression.js';
@@ -642,6 +643,8 @@ function renderTrade() {
   if (shortDiff) info += ` (short ${fmtRate(feeRate(s, 'short'))})`;
   if (tax > 0) info += ` · Long profit -${Math.round(tax * 100)}%`;
   if (s.casinoBoost > 0) info += ` · <span class="gold">🎲 +${Math.round(s.casinoBoost * 100)}% next win</span>`;
+  const encBoost = activeWinBoost(s);
+  if (encBoost > 0) info += ` · <span class="gold">⚡ +${Math.round(encBoost * 100)}% next win</span>`;
   if (amt > 0) {
     info = `Exposure ${fmtMoney(amt * G.lev)} · Fee ${fmtMoney(fee)}${shortDiff ? ` (short ${fmtMoney(sFee)})` : ''}`;
     if (G.lev > 1) {
@@ -993,7 +996,7 @@ function pulseBody(cls, ms) {
 // modals
 // =====================================================================
 let modalData = null;
-const NON_CLOSABLE = new Set(['gameOver', 'victory', 'boon']);
+const NON_CLOSABLE = new Set(['gameOver', 'victory', 'boon', 'encounter']);
 const isClosable = () => !NON_CLOSABLE.has(G.modal) && !(G.modal === 'legacy' && G.s.over);
 
 export function openModal(name, data = null) {
@@ -1184,12 +1187,25 @@ const MODALS = {
       <div class="muted" id="shark-interest-hint" style="margin-top:6px">${sharkInterestHint(s, due > 0 ? due : pay)}</div>
       ${skill(s, 'extension') ? `<div class="row" style="margin-top:8px"><button class="btn" data-act="extend" ${s.extensionUsed ? 'disabled' : ''}>🗓️ "I get paid Friday" (+2 days${s.extensionUsed ? ', used this week' : ''})</button></div>` : ''}
       <h3>Desperate measures</h3>
-      <div class="row"><button class="btn danger" data-act="payday" ${s.daily.payday ? 'disabled' : ''}>💸 Payday loan: +${fmtMoney(pd)} cash / +${fmtMoney(pd * 1.6)} debt ${s.daily.payday ? '(once per day)' : ''}</button></div>
-      <h3>Pawn shop</h3>
+      <div class="row"><button class="btn danger" data-act="payday" ${s.daily.payday ? 'disabled' : ''}>💸 Payday loan: +${fmtMoney(pd)} cash / +${fmtMoney(pd * paydayDebtMul(s))} debt${isShameless(s) ? ' (Shameless -10% vig)' : ''} ${s.daily.payday ? '(once per day)' : ''}</button></div>
+      <h3>Pawn shop <span class="muted" style="font-weight:400;text-transform:none">(persists across acts · buy back at 1.5× current act value)</span></h3>
       <div class="pawn">
-        ${PAWNABLES.map(p => `<button class="btn" data-act="pawn" data-id="${p.id}" ${s.pawned[p.id] ? 'disabled' : ''}>
-          ${p.icon} ${esc(p.name)} · ${p.value ? fmtMoney(p.value * 1000 * scale(s)) : '$0'}
-          <small>${s.pawned[p.id] ? 'Already pawned' : esc(p.flavor)}</small></button>`).join('')}
+        ${PAWNABLES.map(p => {
+          const isPawned = !!s.pawned?.[p.id];
+          const val = p.value > 0 ? p.value * 1000 * scale(s) : 0;
+          const bbCost = buyBackCost(s, p.id);
+          return `<div class="pawn-card${isPawned ? ' pawned' : ''}">
+            <div class="pawn-head"><b>${p.icon} ${esc(p.name)}</b><span class="pawn-val">${val > 0 ? fmtMoney(val) : '$0'}</span></div>
+            <div class="pawn-flavor">${esc(p.flavor)}</div>
+            ${p.curse ? `<div class="pawn-curse">⚠ ${esc(p.curse)}</div>` : ''}
+            ${p.passive ? `<div class="pawn-passive">★ ${esc(p.passive)}</div>` : ''}
+            ${!isPawned
+              ? `<button class="btn" data-act="pawn" data-id="${p.id}">Pawn${val > 0 ? ` (+${fmtMoney(val)})` : ' (+60 XP)'}</button>`
+              : p.value > 0
+                ? `<button class="btn" data-act="pawn-buyback" data-id="${p.id}" ${s.cash >= bbCost ? '' : 'disabled'}>Buy back · ${fmtMoney(bbCost)}</button>`
+                : '<div class="pawn-locked">✓ Shameless active (permanent)</div>'}
+          </div>`;
+        }).join('')}
       </div>`;
   },
 
@@ -1267,6 +1283,26 @@ const MODALS = {
       <div class="row">${rerollBtn}<button class="btn" data-act="boon-skip">Pass (+75 XP)</button></div>`;
   },
 
+  encounter(s) {
+    const active = currentEncounter(s);
+    if (!active) return '<h1>No encounter</h1><div class="row"><button class="btn primary" data-act="close-force">OK</button></div>';
+    const def = ENCOUNTERS.find(e => e.id === active.id);
+    const choices = encounterChoices(s, active);
+    const prompt = typeof def.prompt === 'function' ? def.prompt(s, active) : def.prompt;
+    return `
+      <div class="shark-head"><div class="shark-face">${def.icon}</div>
+        <div><div class="modal-tag">⚡ MID-WEEK DILEMMA</div>
+        <h1>${esc(def.title)}</h1><p class="lead">${esc(prompt)}</p></div></div>
+      ${s.encounterQueue.length > 1 ? `<p class="muted">${s.encounterQueue.length - 1} more dilemma waiting</p>` : ''}
+      <div class="enc-choices">
+        ${choices.map(c => `<button class="enc-choice${c.enabled ? '' : ' locked'}" data-act="enc-choose" data-id="${c.id}" ${c.enabled ? '' : 'disabled'}>
+          <div class="enc-choice-head"><b>${esc(c.label)}</b>${c.enabled ? '' : `<span class="enc-req">🔒 ${esc(c.reason)}</span>`}</div>
+          <div class="enc-good">+ ${esc(c.good)}</div>
+          ${c.risk ? `<div class="enc-risk">− ${esc(c.risk)}</div>` : ''}
+        </button>`).join('')}
+      </div>`;
+  },
+
   boss(s, d) {
     const def = d?.def || bossDef(s);
     if (!def) return '<h1>No boss</h1>';
@@ -1317,6 +1353,21 @@ const MODALS = {
       ${defeated.length
         ? `<div class="trophy-row">${defeated.map(i => `<span class="trophy-badge">${ACTS[i]?.face || '🏆'} Act ${i + 1}: ${esc(BOSSES[i]?.name || 'Boss')}</span>`).join('')}</div>`
         : '<p class="muted">None yet. Beat an Act\'s Boss Week to claim its trophy.</p>'}
+      ${(() => {
+        const pawnedList = PAWNABLES.filter(p => s.pawned?.[p.id]);
+        const fxList = activeTempFx(s);
+        if (!pawnedList.length && !fxList.length) return '';
+        return `<h3>Active curses &amp; encounter effects</h3><div class="build-list">
+          ${pawnedList.map(p => `<div class="build-item${p.curse ? ' cursed' : ''}">
+            <div class="build-head"><b>${p.icon} ${esc(p.name)}</b></div>
+            <small class="${p.curse ? 'down' : 'up'}">${esc(p.curse || p.passive || '')}</small>
+          </div>`).join('')}
+          ${fxList.map(fx => `<div class="build-item">
+            <div class="build-head"><b>${fx.icon || '⚡'} ${esc(fx.label || fx.id)}</b></div>
+            <small>${fx.daysLeft != null ? `${fx.daysLeft}d left` : fx.untilActClear ? 'Until act cleared' : fx.uses != null ? `${fx.uses} use left` : 'Rest of run'}</small>
+          </div>`).join('')}
+        </div>`;
+      })()}
       <h3>Boons (${owned.reduce((n, b) => n + boon(s, b.id), 0)})</h3>
       ${owned.length ? `<div class="build-list">${owned.map(b => {
         const cnt = boon(s, b.id);
@@ -1566,10 +1617,21 @@ function onModalClick(e) {
     case 'extend': extendDeadline(s); break;
     case 'payday': paydayLoan(s); break;
     case 'pawn': pawn(s, b.dataset.id); break;
+    case 'pawn-buyback': buyBackPawn(s, b.dataset.id); break;
     case 'newrun': hooks.newRun(); return;
     case 'boon': if (takeBoon(s, b.dataset.id)) closeModal(); return;
     case 'boon-reroll': if (rerollBoon(s).ok) { renderModal(); render(); } return;
     case 'boon-skip': skipBoon(s); closeModal(); return;
+    case 'enc-choose': {
+      const res = resolveEncounter(s, b.dataset.id);
+      if (res?.ok) {
+        if (!s.over && s.boonQueue.length) openModal('boon');
+        else if (!s.over && s.encounterQueue.length) renderModal();
+        else if (!s.over) closeModal();
+        render();
+      }
+      return;
+    }
     case 'daily-start': hooks.startDaily(); return;
     case 'toggle-mods': hooks.setModifiers(b.dataset.on === '1'); return;
     case 'archetype': hooks.setArchetype(b.dataset.id); break;

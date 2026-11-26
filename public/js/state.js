@@ -78,6 +78,13 @@ export function newRun(meta, opts = {}) {
     boonQueue: [],   // pending boon offers: [{ src: 'week' | 'boss' | 'act' }]
     boonOffer: null, // the offer currently on the table: { src, ids }
     boonRolls: 0,
+    encounterQueue: [],   // pending mid-week dilemma encounters
+    activeEncounter: null,// currently presented encounter snapshot (prevents reload save-scumming)
+    encRolls: 0,
+    encSeen: [],
+    tempFx: [],           // temporary/run encounter modifiers
+    encounteredThisWeek: false,
+    weekStartDay: 1,
     sources: {},     // news personality track records: id → { right, wrong }
     rumorReads: {},  // eventId → true once Counter-Trader / Source Read XP has been awarded
     boss: null,
@@ -88,6 +95,7 @@ export function newRun(meta, opts = {}) {
     events: [],
     news: [],
     pawned: {},
+    pawnMeta: {},
     daily: { payday: 0, shill: 0, houseSpin: 0, freeUsed: false, casinoXp: 0 },
     casinoBoost: 0,
     stats: { trades: 0, wins: 0, losses: 0, liquidations: 0, realized: 0, peakNetWorth: cash - a.debt, actsCleared: 0, casinoNet: 0, biggestWin: 0, bossesBeaten: 0, bossesDefeated: [], boonEarned: {}, winStreak: 0, bestStreak: 0 },
@@ -113,6 +121,14 @@ export function migrate(s) {
   s.boonOffer ??= null;
   if (s.boonOffer) s.boonOffer.rerolls ??= 0;
   s.boonRolls ||= 0;
+  s.encounterQueue ||= [];
+  s.activeEncounter ??= null;
+  s.encRolls ||= 0;
+  s.encSeen ||= [];
+  s.tempFx ||= [];
+  s.encounteredThisWeek ??= false;
+  const wDays = weekDays(s);
+  s.weekStartDay ??= Math.max(1, (s.deadlineDay || (1 + wDays)) - (s.extensionUsed ? 2 : 0) - wDays);
   s.sources ||= {};
   s.rumorReads ||= {};
   for (const a of (s.assets ||= [])) a.markers ||= [];
@@ -121,6 +137,10 @@ export function migrate(s) {
   s.weekInAct ||= 1;
   s.earlyPayClaimed ??= false;
   s.milestones ||= {};
+  s.pawned ||= {};
+  const hadPawnMeta = s.pawnMeta != null;
+  s.pawnMeta ||= {};
+  if (!hadPawnMeta && s.pawned.kidney && s.pawnMeta.kidney === undefined) s.pawnMeta.kidney = 0;
   s.daily ||= {};
   s.daily.payday ??= 0;
   s.daily.shill ??= 0;

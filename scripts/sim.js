@@ -18,9 +18,10 @@ Object.defineProperty(globalThis, 'localStorage', {
 const { newRun, defaultMeta, netWorth, dueRemaining, asset, daysUntilDeadline, scale, posValue, skill } = await import('../public/js/state.js');
 const { stepMarket, visibleWhispers, sourceRecord } = await import('../public/js/market.js');
 const { checkLiquidations, openPosition, closePosition, closeAll, leverageOptions, maxMargin, canShort, shortBanned } = await import('../public/js/trading.js');
-const { onNewDay, payDebt, updatePeak, pawn, extendDeadline, paydayLoan, shill, shillsLeft, spinSlots, coinFlip, canHouseSpin } = await import('../public/js/economy.js');
+const { onNewDay, payDebt, updatePeak, pawn, buyBackCost, buyBackPawn, extendDeadline, paydayLoan, shill, shillsLeft, spinSlots, coinFlip, canHouseSpin } = await import('../public/js/economy.js');
 const { buySkill } = await import('../public/js/progression.js');
 const { currentOffer, takeBoon } = await import('../public/js/boons.js');
+const { currentEncounter, encounterChoices, resolveEncounter } = await import('../public/js/encounters.js');
 const { boon, worldVol } = await import('../public/js/fx.js');
 const { TICKS_PER_DAY, SKILLS, MODIFIERS } = await import('../public/js/data.js');
 const { bus, hashStr, randomSeed } = await import('../public/js/util.js');
@@ -139,6 +140,97 @@ function pickBestBoon(s, scores, botRng) {
   takeBoon(s, bestId);
 }
 
+function pickDisciplinedEncounterChoice(s, active, enabled, botName) {
+  const due = dueRemaining(s);
+  const daysLeft = daysUntilDeadline(s);
+  const desperate = daysLeft <= 2 && due > s.cash;
+  const lowCash = s.cash < Math.max(due * 1.3, 250 * scale(s));
+  const superFlush = daysLeft > 2 && s.cash > Math.max(due * 2.5, s.debt * 0.4);
+  const atDeathDoor = s.strikes >= s.maxStrikes - 1 && daysLeft <= 2 && s.cash < due;
+
+  let bestPos = null;
+  for (const p of s.positions || []) if (!bestPos || p.margin > bestPos.margin) bestPos = p;
+
+  const scoreChoice = cid => {
+    switch (`${active.id}.${cid}`) {
+      case 'sec_audit.cooperate': return (daysLeft > 2 && s.cash > due + 120 * scale(s)) ? 85 : 55;
+      case 'sec_audit.bribe': return superFlush ? 95 : 15;
+      case 'sec_audit.shred': return -50;
+
+      case 'otc_desk.walk': return 80;
+      case 'otc_desk.block': return (superFlush && s.positions.some(p => p.sym === active.params?.targetSym && p.side === 'long')) ? 85 : 5;
+      case 'otc_desk.rival': return -40;
+
+      case 'underground_clinic.decline': return 80;
+      case 'underground_clinic.tissue': return atDeathDoor ? 120 : -30;
+      case 'underground_clinic.pills': return worldVol(s) < 1.15 ? 70 : 10;
+
+      case 'tv_guest.referral': return 100;
+      case 'tv_guest.pump': return bestPos?.side === 'long' ? 60 : -80;
+      case 'tv_guest.trash': return s.positions.some(p => p.side === 'short' && asset(s, p.sym)?.sector === active.params?.targetSector) ? 75 : 10;
+
+      case 'tax_haven.creditline': return (desperate || lowCash) ? 95 : 30;
+      case 'tax_haven.pass': return 80;
+      case 'tax_haven.offshore': return superFlush ? 90 : 10;
+
+      case 'vip_backroom.coatcheck': return 95;
+      case 'vip_backroom.tip': return superFlush ? 75 : 10;
+      case 'vip_backroom.highstakes': return -50;
+
+      case 'discord_mod.mute': return 85;
+      case 'discord_mod.shillfud': return desperate ? 95 : -10;
+      case 'discord_mod.modpump': return (superFlush && s.positions.some(p => p.sym === active.params?.memeSym && p.side === 'long')) ? 90 : 15;
+
+      case 'shark_refi.keep': return 90;
+      case 'shark_refi.cut_int': return due === 0 ? 95 : -30;
+      case 'shark_refi.cut_due': return desperate ? 95 : -90;
+
+      case 'margin_angel.blessing': return 95;
+      case 'margin_angel.decline': return 70;
+      case 'margin_angel.ward': return superFlush ? 75 : 5;
+
+      case 'tabloid_exclusive.nocomment': return 85;
+      case 'tabloid_exclusive.leak': return desperate ? 95 : -20;
+      case 'tabloid_exclusive.bribe_src': return (botName === 'smart' && superFlush) ? 90 : 10;
+
+      case 'flash_loan.arb': return (daysLeft > 2 && s.cash > due * 2 + 100 * scale(s)) ? 90 : -40;
+      case 'flash_loan.flat': return 80;
+      case 'flash_loan.borrow': return desperate ? 95 : -60;
+
+      case 'bailout_lobby.decline': return 85;
+      case 'bailout_lobby.haircut': return (superFlush && s.debt * 0.08 > s.cash * 0.25 * 1.4) ? 95 : 10;
+      case 'bailout_lobby.dereg': return worldVol(s) < 1.15 ? 70 : 10;
+
+      default: return 0;
+    }
+  };
+
+  let best = enabled[0];
+  let bestScore = -Infinity;
+  for (const c of enabled) {
+    const sc = scoreChoice(c.id);
+    if (sc > bestScore) { bestScore = sc; best = c; }
+  }
+  return best;
+}
+
+function resolvePendingEncounters(s, botRng, botName = 'random') {
+  while (s.encounterQueue?.length) {
+    const active = currentEncounter(s);
+    if (!active) break;
+    const enabled = encounterChoices(s, active).filter(c => c.enabled);
+    if (!enabled.length) {
+      s.activeEncounter = null;
+      s.encounterQueue.shift();
+      break;
+    }
+    const choice = (botName === 'reactive' || botName === 'smart')
+      ? pickDisciplinedEncounterChoice(s, active, enabled, botName)
+      : botRng.pick(enabled);
+    resolveEncounter(s, choice.id);
+  }
+}
+
 function buySkillsInOrder(s, order) {
   if (s.skillPoints <= 0) return;
   for (const id of order) {
@@ -149,7 +241,27 @@ function buySkillsInOrder(s, order) {
 }
 
 function handleDebtDisciplined(s) {
+  if (!s.pawned?.dignity) pawn(s, 'dignity');
+
   const due = dueRemaining(s);
+  if (daysUntilDeadline(s) > 2) {
+    if (s.pawned?.kidney) {
+      const cost = buyBackCost(s, 'kidney');
+      if (cost > 0 && s.cash > cost * 1.5 && s.cash - cost >= due * 0.6) {
+        buyBackPawn(s, 'kidney');
+      }
+    }
+    if (s.actIdx >= 1) {
+      for (const id of ['ring', 'car']) {
+        if (!s.pawned?.[id]) continue;
+        const cost = buyBackCost(s, id);
+        if (cost > 0 && s.cash > cost * 6 && s.cash - cost >= due * 2) {
+          buyBackPawn(s, id);
+        }
+      }
+    }
+  }
+
   if (s.cash >= s.debt * 1.02) {
     payDebt(s, s.debt);
     return;
@@ -238,6 +350,7 @@ function stepBot(botName, s, botRng, state, noBoons) {
       const o = currentOffer(s);
       takeBoon(s, botRng.pick(o.ids));
     }
+    resolvePendingEncounters(s, botRng, 'random');
     return;
   }
 
@@ -257,6 +370,7 @@ function stepBot(botName, s, botRng, state, noBoons) {
       if (noBoons) { s.boonQueue.length = 0; break; }
       pickBestBoon(s, REACTIVE_BOON_SCORES, botRng);
     }
+    resolvePendingEncounters(s, botRng, 'reactive');
     return;
   }
 
@@ -344,6 +458,7 @@ function stepBot(botName, s, botRng, state, noBoons) {
       if (noBoons) { s.boonQueue.length = 0; break; }
       pickBestBoon(s, SMART_BOON_SCORES, botRng);
     }
+    resolvePendingEncounters(s, botRng, 'smart');
     return;
   }
 
@@ -408,6 +523,7 @@ function stepBot(botName, s, botRng, state, noBoons) {
       if (noBoons) { s.boonQueue.length = 0; break; }
       pickBestBoon(s, DEGEN_BOON_SCORES, botRng);
     }
+    resolvePendingEncounters(s, botRng, 'degen');
   }
 }
 

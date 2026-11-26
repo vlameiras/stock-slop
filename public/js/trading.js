@@ -1,7 +1,7 @@
 import { FEE_STEPS, LEVERAGE_STEPS } from './data.js';
 import { act, asset, posValue, skill } from './state.js';
 import { gainXP, grantMilestone, profitXP } from './progression.js';
-import { addBoonEarned, baseFeeMul, boon, bossFx, feeMul, levXpMul, longProfitTax, modifier, shortFeeMul } from './fx.js';
+import { addBoonEarned, baseFeeMul, boon, bossFx, consumeWinBoost, feeMul, levXpMul, longProfitTax, modifier, shortFeeMul, tempLevTiers, tempLiqDebtPct } from './fx.js';
 import { ASSET_TYPES, isWhisperVisible } from './market.js';
 import { bus, toast, fmtMoney } from './util.js';
 
@@ -14,7 +14,7 @@ export const DIAMOND_HOLD_TICKS = 25;
 export const baseFeeRate = (s, side = 'long') => FEE_STEPS[skill(s, 'fees')] * baseFeeMul(s) * (side === 'short' ? shortFeeMul(s) : 1);
 export const feeRate = (s, side = 'long') => FEE_STEPS[skill(s, 'fees')] * feeMul(s) * (side === 'short' ? shortFeeMul(s) : 1);
 export const leverageOptions = s => {
-  const tiers = Math.min(LEVERAGE_STEPS.length, skill(s, 'leverage') + boon(s, 'marginmate') + 2 * boon(s, 'bloodpact') + 1);
+  const tiers = Math.min(LEVERAGE_STEPS.length, skill(s, 'leverage') + boon(s, 'marginmate') + 2 * boon(s, 'bloodpact') + tempLevTiers(s) + 1);
   const cap = bossFx(s).levCap ?? Infinity;
   const opts = LEVERAGE_STEPS.slice(0, tiers).filter(l => l <= cap);
   return opts.length ? opts : [1];
@@ -167,6 +167,10 @@ function settleSlice(s, p, sliceMargin, sliceQty, price, reason) {
       pushItem('casinoBoost', 'highroller', '🎲', "Comp'd High Roller", s.casinoBoost);
       s.casinoBoost = 0;
     }
+    const encBoost = consumeWinBoost(s);
+    if (encBoost > 0) {
+      pushItem('encWinBoost', null, '⚡', 'Encounter Boost', encBoost);
+    }
     if ((modifier(s).profitTax || 0) > 0) {
       pushItem('profitTax', null, '🧾', 'Tax Season', -modifier(s).profitTax);
     }
@@ -204,6 +208,14 @@ function settleSlice(s, p, sliceMargin, sliceQty, price, reason) {
       if (penaltyDebt > 0) {
         s.debt += penaltyDebt;
         addBoonEarned(s, 'bloodpact', -penaltyDebt);
+      }
+    }
+    const encLiqPct = tempLiqDebtPct(s);
+    if (encLiqPct > 0 && !s.won) {
+      const encDebt = sliceMargin * encLiqPct;
+      if (encDebt > 0) {
+        penaltyDebt += encDebt;
+        s.debt += encDebt;
       }
     }
     if (boon(s, 'doubleornothing') > 0 && s.cash > 0) {

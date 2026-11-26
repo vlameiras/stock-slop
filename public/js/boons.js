@@ -194,4 +194,14 @@ function finishOffer(s) {
   s.boonOffer = null;
 }
 
+export function grantRandomBoon(s, rarities = ['common', 'uncommon']) {
+  const pool = BOONS.filter(b => rarities.includes(b.rarity) && eligible(s, b));
+  if (!pool.length) return null;
+  const picked = pick(pool);
+  s.boons[picked.id] = boon(s, picked.id) + 1;
+  const note = INSTANT[picked.id]?.(s);
+  toast(`${picked.icon} ${picked.name}${note ? ': ' + note : ''}`, 'level');
+  return { def: picked, note };
+}
+
 export const pendingBoon = s => s.boonQueue.length > 0;

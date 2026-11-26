@@ -190,7 +190,7 @@ describe('Economy, deadlines, strikes, acts, bosses, and legacy', () => {
     assert.equal(s.actIdx, 1);
     assert.equal(s.debt, ACTS[1].debt);
     assert.equal(s.cash, cashBeforePay - ACTS[0].debt + ACTS[1].loan);
-    assert.deepEqual(s.pawned, {});
+    assert.equal(s.pawned.ring, true);
     assert.equal(s.weekInAct, 1);
     assert.equal(s.stats.actsCleared, 1);
     assert.equal(s.stats.bossesBeaten, 1);
@@ -308,7 +308,7 @@ describe('Economy, deadlines, strikes, acts, bosses, and legacy', () => {
       const beforeXP = s.xp;
       pawn(s, item.id);
       if (item.value > 0) assert.equal(s.cash, beforeCash + item.value * 1000 * scale(s));
-      else assert.equal(s.xp, beforeXP + 35);
+      else assert.equal(s.xp, beforeXP + 60);
       // Second attempt is no-op
       const afterCash = s.cash;
       const afterXP = s.xp;

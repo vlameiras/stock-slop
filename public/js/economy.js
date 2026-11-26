@@ -1,11 +1,15 @@
 // Debt, deadlines, acts, desperate measures, casino.
-import { ACTS, BOSSES, PAWNABLES, VOICES } from './data.js';
+import { ACTS, BOSSES, PAWNABLES, SHAMELESS_LINES, VOICES } from './data.js';
 import { act, addAssetsForAct, day, daysUntilDeadline, dueRemaining, netWorth, scale, skill } from './state.js';
 import { gainXP, grantMilestone } from './progression.js';
 import { shill as doShill, pushNews } from './market.js';
-import { addBoonEarned, boon, dueMul, highRollerWinMul, houseSpinMul, idleCashFee, interestMul, shillXpBonus, weekDays } from './fx.js';
+import {
+  addBoonEarned, boon, coinFlipLuckMul, dueMul, highRollerWinMul, houseSpinMul,
+  idleCashFee, interestMul, isShameless, paydayDebtMul, shillXpBonus, sideHustleMul, tempShillBonus, weekDays,
+} from './fx.js';
 import { BOSS_FINAL_STAND_FRAC, endBoss, maybeStartBoss, startBoss } from './boss.js';
 import { queueBoon } from './boons.js';
+import { pruneTempFx, queueEncounter, shouldTriggerEncounter } from './encounters.js';
 import { bus, toast, fmtMoney, pchance, ppick } from './util.js';
 
 const SIDE_HUSTLE = [0, 20, 50, 100]; // per day at act-1 scale
@@ -21,10 +25,11 @@ export function say(s, key, vars = {}) {
   bus.emit('creditorSays', { face: a.face, name: a.creditor, text, key });
   return text;
 }
-export const idleLine = s => ppick(VOICES[s.actIdx].idle);
+export const idleLine = s => ppick(isShameless(s) && pchance(0.4) ? SHAMELESS_LINES : VOICES[s.actIdx].idle);
 
 // Called when a new in-game day begins.
 export function onNewDay(s) {
+  pruneTempFx(s, { newDay: true });
   for (const a of s.assets) a.dayOpen = a.price;
   s.debt *= 1 + interestRate(s);
   s.daily = { payday: 0, shill: 0, houseSpin: 0, freeUsed: false, casinoXp: 0 };
@@ -43,8 +48,9 @@ export function onNewDay(s) {
     toast(`🔺 Ponzi inflows paid ${fmtMoney(inflow)}`, 'good');
   }
 
-  const gigPay = 15 * boon(s, 'gig') * scale(s);
-  const hustle = SIDE_HUSTLE[skill(s, 'sidehustle')] * scale(s) + gigPay;
+  const hustleMul = sideHustleMul(s);
+  const gigPay = 15 * boon(s, 'gig') * scale(s) * hustleMul;
+  const hustle = SIDE_HUSTLE[skill(s, 'sidehustle')] * scale(s) * hustleMul + gigPay;
   if (hustle) {
     s.cash += hustle;
     if (gigPay > 0) addBoonEarned(s, 'gig', gigPay);
@@ -59,11 +65,17 @@ export function onNewDay(s) {
       toast(`⚠️ ${act(s).creditor} wants ${fmtMoney(dueRemaining(s))} by TOMORROW`, 'warn');
       say(s, 'warn', { due: fmtMoney(dueRemaining(s)) });
     }
+    if (shouldTriggerEncounter(s, d)) {
+      s.encounteredThisWeek = true;
+      queueEncounter(s);
+    }
   }
 }
 
 function startWeek(s, opts = {}) {
   s.weekInAct++;
+  s.weekStartDay = day(s);
+  s.encounteredThisWeek = false;
   s.deadlineDay = day(s) + weekDays(s);
   s.paidThisWeek = 0;
   s.earlyPayClaimed = false;
@@ -186,10 +198,12 @@ function clearAct(s) {
   }
   const prev = act(s);
   s.actIdx++;
+  pruneTempFx(s, { newAct: true });
+  s.encounterQueue = [];
+  s.activeEncounter = null;
   const next = act(s);
   s.debt = next.debt;
   s.cash += next.loan;
-  s.pawned = {}; // a new city, new things to pawn (don't think about it)
   s.weekInAct = 0; // startWeek counts the new act's first week
   addAssetsForAct(s);
   if (wasBoss) queueBoon(s, 'boss');
@@ -210,24 +224,56 @@ export const paydayAmount = s => 500 * scale(s);
 export function paydayLoan(s) {
   if (s.daily.payday >= 1) return;
   const amt = paydayAmount(s);
+  const debtAdded = amt * paydayDebtMul(s);
   s.daily.payday++;
   s.cash += amt;
-  s.debt += amt * 1.6;
-  toast(`💸 Payday loan: +${fmtMoney(amt)} cash, +${fmtMoney(amt * 1.6)} debt`, 'warn');
+  s.debt += debtAdded;
+  toast(`💸 Payday loan: +${fmtMoney(amt)} cash, +${fmtMoney(debtAdded)} debt`, 'warn');
 }
 
 export function pawn(s, id) {
-  if (s.pawned[id]) return;
+  if (s.pawned?.[id]) return false;
   const item = PAWNABLES.find(p => p.id === id);
-  s.pawned[id] = true;
+  if (!item) return false;
+  (s.pawned ||= {})[id] = true;
+  if (id === 'kidney') {
+    const prev = s.maxStrikes;
+    const next = Math.max(1, prev - 1);
+    (s.pawnMeta ||= {}).kidney = prev - next;
+    s.maxStrikes = next;
+  }
   if (item.value > 0) {
     const amt = item.value * 1000 * scale(s);
     s.cash += amt;
     toast(`${item.icon} Pawned ${item.name} for ${fmtMoney(amt)}`, 'warn');
   } else {
-    gainXP(s, 35);
-    toast(`${item.icon} You sold your dignity. Nobody paid, but you feel lighter. +35 XP`, 'warn');
+    gainXP(s, 60);
+    toast(`${item.icon} You sold your dignity. +60 XP & "Shameless".`, 'warn');
   }
+  return true;
+}
+
+export function buyBackCost(s, id) {
+  const item = PAWNABLES.find(p => p.id === id);
+  if (!item || !(item.value > 0)) return 0;
+  return Math.round(1.5 * item.value * 1000 * scale(s));
+}
+
+export function buyBackPawn(s, id) {
+  if (!s.pawned?.[id]) return false;
+  const item = PAWNABLES.find(p => p.id === id);
+  if (!item || !(item.value > 0)) return false;
+  const cost = buyBackCost(s, id);
+  if (s.cash < cost) return false;
+  s.cash -= cost;
+  delete s.pawned[id];
+  if (id === 'kidney') {
+    const restore = s.pawnMeta?.kidney ?? 1;
+    s.maxStrikes += restore;
+    if (s.pawnMeta) delete s.pawnMeta.kidney;
+  }
+  toast(`${item.icon} Bought back ${item.name} for ${fmtMoney(cost)}`, 'good');
+  return true;
 }
 
 export function extendDeadline(s) {
@@ -237,7 +283,7 @@ export function extendDeadline(s) {
   toast(`🗓️ "${ppick(['My cousin is wiring it', 'The check is in the mail', 'I get paid Friday, I swear'])}". Deadline +2 days.`, 'info');
 }
 
-export const shillCap = s => skill(s, 'shill') + boon(s, 'botfarm');
+export const shillCap = s => skill(s, 'shill') + boon(s, 'botfarm') + (isShameless(s) ? 1 : 0) + tempShillBonus(s);
 export const shillsLeft = s => shillCap(s) - s.daily.shill;
 export function shill(s, sym) {
   if (shillsLeft(s) <= 0) return;
@@ -329,7 +375,7 @@ export function spinSlots(s, stake, { free = false } = {}) {
 
 export function coinFlip(s, stake, call) {
   if (!(stake > 0) || stake > s.cash) return null;
-  const p = 0.47 + 0.01 * skill(s, 'luck'); // tops out at a fair 50%
+  const p = (0.47 + 0.01 * skill(s, 'luck')) * coinFlipLuckMul(s);
   const win = pchance(p);
   const result = win ? call : call === 'heads' ? 'tails' : 'heads';
   const delta = win ? stake : -stake;
