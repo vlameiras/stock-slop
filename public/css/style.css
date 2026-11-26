@@ -106,9 +106,24 @@ main {
 .mrow.new { animation: glow 1.5s 3; }
 
 /* ---------- chart + trade ---------- */
-#center { display: grid; grid-template-rows: auto 1fr auto; gap: 10px; min-height: 0; }
-.chart-head { display: flex; justify-content: space-between; align-items: flex-end; }
+#center { display: grid; grid-template-rows: auto 1fr auto; gap: 10px; min-height: 0; position: relative; }
+.chart-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; }
+.chart-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .chart-head h2 { font: 28px var(--display); color: var(--text); letter-spacing: 0; margin: 0; }
+.regime-badge {
+  font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--line); letter-spacing: 0.05em; white-space: nowrap;
+}
+.regime-badge.bull { color: var(--up); border-color: rgba(61, 255, 139, 0.55); background: rgba(61, 255, 139, 0.1); }
+.regime-badge.bear { color: var(--down); border-color: rgba(255, 77, 109, 0.55); background: rgba(255, 77, 109, 0.1); }
+.regime-badge.rug { color: var(--down); border-color: var(--down); background: rgba(255, 77, 109, 0.18); animation: pulse 1s infinite; }
+.chart-pin-tip {
+  position: absolute; pointer-events: none; z-index: 5;
+  background: rgba(15, 15, 23, 0.95); border: 1px solid var(--line); border-radius: 6px;
+  padding: 5px 8px; font-size: 11px; max-width: 260px; box-shadow: 0 8px 20px rgba(0, 0, 0, 0.55);
+}
+.chart-pin-tip.good { border-color: var(--up); }
+.chart-pin-tip.bad { border-color: var(--down); }
 .chart-price { text-align: right; }
 .chart-price b { font-size: 26px; font-variant-numeric: tabular-nums; display: block; }
 #chart { width: 100%; height: 100%; min-height: 200px; }
@@ -160,20 +175,65 @@ main {
 
 /* ---------- news ---------- */
 #news, #whispers { display: flex; flex-direction: column; gap: 6px; }
+#whispers { max-height: 185px; overflow-y: auto; }
 .news { font-size: 12px; padding: 6px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.02); }
 .news.good { background: rgba(61, 255, 139, 0.07); }
 .news.bad { background: rgba(255, 77, 109, 0.08); }
 .news .when { color: var(--muted); font-size: 11px; }
 .news.fresh { animation: slidein 0.4s ease-out; }
 #whispers-panel { border-color: var(--violet); }
-.whisper { font-size: 12px; color: #d9c4ff; padding: 4px 6px; border-radius: 6px; }
+.whispers-tier {
+  font-size: 10px; font-weight: 700; padding: 1px 7px; border-radius: 999px;
+  border: 1px solid var(--line); color: var(--muted); letter-spacing: 0.04em; white-space: nowrap;
+}
+.whispers-tier.insider { border-color: rgba(180, 107, 255, 0.65); color: var(--violet); background: rgba(180, 107, 255, 0.1); }
+.whispers-tier.rugdar { border-color: rgba(255, 77, 109, 0.75); color: var(--down); background: rgba(255, 77, 109, 0.12); }
+.whisper { font-size: 12px; color: #d9c4ff; padding: 5px 7px; border-radius: 6px; }
 .whisper b { color: var(--violet); }
-.whisper.rug { color: var(--down); font-weight: 800; }
+.whisper.public { border-left: 2px solid var(--amber); background: rgba(255, 176, 32, 0.06); color: #efe3c8; }
+.whisper.public b { color: var(--amber); }
+.whisper.insider { border-left: 2px solid var(--violet); background: rgba(180, 107, 255, 0.08); }
+.whisper.rug { border-left: 2px solid var(--down); background: rgba(255, 77, 109, 0.12); color: var(--down); font-weight: 800; }
+.whisper.rug.rugdar { animation: pulse 1s infinite; }
+.whisper.tilt-fake { box-shadow: inset 0 0 0 1px rgba(255, 176, 32, 0.35); }
+.whisper.tilt-real { box-shadow: inset 0 0 0 1px rgba(61, 255, 139, 0.35); }
+.whisper-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; align-items: center; }
+.w-badge {
+  font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 4px;
+  border: 1px solid var(--line); background: rgba(255, 255, 255, 0.04); font-style: normal; color: var(--text);
+}
+.w-badge.public { border-color: rgba(255, 176, 32, 0.5); color: var(--amber); background: rgba(255, 176, 32, 0.1); }
+.w-badge.rugdar { border-color: var(--down); color: var(--down); background: rgba(255, 77, 109, 0.16); }
+.w-badge.bull, .w-badge.reliable, .w-badge.tilt-real { border-color: rgba(61, 255, 139, 0.5); color: var(--up); background: rgba(61, 255, 139, 0.1); }
+.w-badge.bear, .w-badge.rug, .w-badge.dubious { border-color: rgba(255, 77, 109, 0.55); color: var(--down); background: rgba(255, 77, 109, 0.12); }
+.w-badge.iffy, .w-badge.tilt-fake { border-color: rgba(255, 176, 32, 0.55); color: var(--amber); background: rgba(255, 176, 32, 0.12); }
+.spillover { font-size: 11px; color: var(--muted); margin-top: 3px; font-weight: 400; }
+.peer-chip {
+  display: inline-block; padding: 0 5px; margin-left: 3px; border-radius: 4px;
+  border: 1px solid rgba(180, 107, 255, 0.45); background: rgba(180, 107, 255, 0.12);
+  color: var(--text); font-weight: 700; cursor: pointer;
+}
+.peer-chip:hover { border-color: var(--gold); color: var(--gold); }
 .whisper .conf { color: var(--muted); font-style: italic; }
 .clickable { cursor: pointer; transition: background 0.12s, border-color 0.12s; }
 .whisper.clickable:hover, .news.clickable:hover { background: rgba(180, 107, 255, 0.14); }
 .pos.clickable:hover { background: #1d1d2d; }
 .sym-jump { color: var(--gold); font-weight: 700; }
+.src-badge {
+  display: inline; border-bottom: 1px dotted currentColor; cursor: help;
+  border-radius: 3px; padding: 0 2px;
+}
+.src-badge:hover, .src-badge:focus-visible { background: rgba(180, 107, 255, 0.18); color: var(--text); outline: none; }
+.source-tip {
+  position: fixed; z-index: 9; width: min(290px, 88vw);
+  background: var(--panel); border: 1px solid var(--violet); border-radius: 8px;
+  padding: 10px 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65); font-size: 12px; pointer-events: none;
+}
+.source-tip.pinned { pointer-events: auto; }
+.src-tip-head { margin-bottom: 4px; color: var(--gold); }
+.src-tip-bio { color: #c9c6dd; font-size: 11px; margin-bottom: 6px; }
+.src-tip-stats { font-size: 11px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 5px; }
+.src-tip-stats b { color: var(--text); }
 
 /* ---------- ticker tape ---------- */
 #tape { border-top: 1px solid var(--line); overflow: hidden; white-space: nowrap; background: #050508; height: 26px; }

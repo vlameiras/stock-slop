@@ -233,8 +233,8 @@ describe('Trader Archetypes (#4)', () => {
     assert.equal(sourceAccuracy(wb, 'boss'), null);
     assert.ok(Math.abs(sourceAccuracy(wb, 'penelope') - (1 - SOURCES.penelope.fake)) < 1e-9);
 
-    // Event at fireAt = 13: visible to wb at t=0 (8 + 5 = 13), NOT visible to regular insider=1 (8)
-    const ev = { id: 1, fireAt: 13, type: 'pump', sym: 'SLOP', text: 'test', fake: false, conf: 0.8, src: 'penelope' };
+    // Event at fireAt = 21: visible to wb at t=0 (16 + 5 = 21), NOT visible to regular insider=1 (16)
+    const ev = { id: 1, fireAt: 21, type: 'pump', sym: 'SLOP', text: 'test', fake: false, conf: 0.8, src: 'penelope' };
     wb.events = [{ ...ev }];
     bear.skills.insider = 1;
     bear.events = [{ ...ev }];

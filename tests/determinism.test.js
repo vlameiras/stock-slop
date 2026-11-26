@@ -181,6 +181,7 @@ describe('PRNG determinism & stream isolation', () => {
     assert.equal(loaded.boonOffer, null);
     assert.equal(loaded.boonRolls, 0);
     assert.deepEqual(loaded.sources, {});
+    assert.deepEqual(loaded.rumorReads, {});
     assert.equal(loaded.boss, null);
     assert.deepEqual(loaded.bossDone, {});
     assert.equal(loaded.weekInAct, 1);
@@ -190,13 +191,15 @@ describe('PRNG determinism & stream isolation', () => {
     assert.equal(loaded.stats.bossesBeaten, 0);
     assert.deepEqual(loaded.stats.boonEarned, {});
 
-    // Migrating a snapshot with an older boonOffer lacking `rerolls`
+    // Migrating a snapshot with an older boonOffer lacking `rerolls` and an asset lacking `markers`
     localStorage.setItem('stockslop.run.v1', JSON.stringify({
       ...legacyV2,
       boonOffer: { src: 'week', ids: ['windfall', 'freeday', 'xpboost'] },
+      assets: [{ sym: 'SLOP', name: 'SlopCorp Industries', kind: 'stock', sector: 'industrial', price: 42, anchor: 42, vol: 0.006, drift: 0.00015, history: [42], dayOpen: 42, regime: null }],
     }));
     const withOffer = loadRun();
     assert.equal(withOffer.boonOffer.rerolls, 0);
+    assert.deepEqual(withOffer.assets[0].markers, []);
   });
 
   it('coinFlip and spinSlots never perturb world rng, mood, events, or any asset prices', () => {

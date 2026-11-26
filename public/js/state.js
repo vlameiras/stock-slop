@@ -79,6 +79,7 @@ export function newRun(meta, opts = {}) {
     boonOffer: null, // the offer currently on the table: { src, ids }
     boonRolls: 0,
     sources: {},     // news personality track records: id → { right, wrong }
+    rumorReads: {},  // eventId → true once Counter-Trader / Source Read XP has been awarded
     boss: null,
     bossDone: {},
     positions: [],
@@ -113,6 +114,8 @@ export function migrate(s) {
   if (s.boonOffer) s.boonOffer.rerolls ??= 0;
   s.boonRolls ||= 0;
   s.sources ||= {};
+  s.rumorReads ||= {};
+  for (const a of (s.assets ||= [])) a.markers ||= [];
   s.boss ??= null;
   s.bossDone ||= {};
   s.weekInAct ||= 1;
