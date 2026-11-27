@@ -280,6 +280,29 @@ main {
   width: min(860px, 92vw); max-height: 88vh; overflow-y: auto; position: relative;
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
 }
+.modal.compact { width: min(500px, 92vw); }
+.pause-status { font-size: 12px; color: var(--muted); margin-bottom: 14px; }
+.pause-section {
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px;
+  padding: 12px 14px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 10px;
+}
+.pause-section h3 { margin: 0; }
+.opt-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12px; }
+.opt-label { display: flex; flex-direction: column; gap: 2px; }
+.opt-label small { color: var(--muted); font-size: 11px; }
+.opt-slider-wrap { display: flex; align-items: center; gap: 10px; min-width: 180px; }
+.opt-slider-wrap input[type=range] { flex: 1; accent-color: var(--gold); cursor: pointer; }
+.opt-vol-val { min-width: 38px; text-align: right; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--gold); }
+.opt-toggle { min-width: 88px; text-align: center; padding: 5px 10px; font-size: 12px; }
+.opt-toggle.on { border-color: var(--up); color: var(--up); background: rgba(61, 255, 139, 0.1); }
+.opt-toggle.off { border-color: var(--line); color: var(--muted); }
+.pause-speed { display: flex; gap: 6px; }
+.pause-speed .btn { flex: 1; padding: 6px 10px; font-size: 12px; text-align: center; }
+.pause-speed .btn.on { background: var(--gold); color: #000; border-color: var(--gold); font-weight: 800; }
+.pause-actions { display: flex; flex-direction: column; gap: 8px; }
+.pause-actions .btn { width: 100%; text-align: center; }
+.pause-actions-row { display: flex; gap: 8px; }
+.pause-actions-row .btn { flex: 1; }
 .modal h1 { font: 26px var(--display); margin: 0 0 4px; color: var(--gold); }
 .modal h3 { font: 800 12px var(--mono); letter-spacing: 0.15em; text-transform: uppercase; color: var(--muted); margin: 20px 0 10px; }
 .modal .x { position: absolute; top: 14px; right: 14px; background: none; border: none; font-size: 20px; color: var(--muted); }

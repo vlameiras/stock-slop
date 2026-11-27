@@ -9,10 +9,24 @@ const FILES = {
 };
 const VOLUME = { trade: 0.45, win: 0.6, liquid: 0.7, levelup: 0.55, boon: 0.6, boss: 0.7, strike: 0.7, victory: 0.7, msg: 0.35 };
 const MUTE_KEY = 'stockslop.muted';
+const VOLUME_KEY = 'stockslop.volume';
+const SFX_KEY = 'stockslop.sfx';
+const CLICKS_KEY = 'stockslop.uiClicks';
 export const THROTTLE_MS = 80;
 
 let muted = false;
-try { muted = localStorage.getItem(MUTE_KEY) === '1'; } catch { /* storage unavailable */ }
+let masterVolume = 1;
+let sfxEnabled = true;
+let uiClicksEnabled = true;
+try {
+  muted = localStorage.getItem(MUTE_KEY) === '1';
+  const savedVol = Number(localStorage.getItem(VOLUME_KEY));
+  if (localStorage.getItem(VOLUME_KEY) !== null && Number.isFinite(savedVol)) {
+    masterVolume = Math.max(0, Math.min(1, savedVol));
+  }
+  if (localStorage.getItem(SFX_KEY) === '0') sfxEnabled = false;
+  if (localStorage.getItem(CLICKS_KEY) === '0') uiClicksEnabled = false;
+} catch { /* storage unavailable */ }
 const cache = {};
 const lastPlayed = {};
 let audioCtx = null;
@@ -26,23 +40,49 @@ export const winRate = (streak = 0) => 1 + Math.min(0.35, Math.max(0, Number(str
 
 export const isMuted = () => muted;
 export function setMuted(v) {
-  muted = v;
-  try { localStorage.setItem(MUTE_KEY, v ? '1' : '0'); } catch { /* ignore */ }
+  muted = Boolean(v);
+  try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch { /* ignore */ }
 }
 
-export function resetAudio({ clearCache = false } = {}) {
+export const getVolume = () => masterVolume;
+export function setVolume(v) {
+  const n = Number(v);
+  masterVolume = Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : 1;
+  try { localStorage.setItem(VOLUME_KEY, String(masterVolume)); } catch { /* ignore */ }
+}
+
+export const isSfxEnabled = () => sfxEnabled;
+export function setSfxEnabled(v) {
+  sfxEnabled = Boolean(v);
+  try { localStorage.setItem(SFX_KEY, sfxEnabled ? '1' : '0'); } catch { /* ignore */ }
+}
+
+export const isUiClicksEnabled = () => uiClicksEnabled;
+export function setUiClicksEnabled(v) {
+  uiClicksEnabled = Boolean(v);
+  try { localStorage.setItem(CLICKS_KEY, uiClicksEnabled ? '1' : '0'); } catch { /* ignore */ }
+}
+
+export function resetAudio({ clearCache = false, resetPrefs = false } = {}) {
   for (const k of Object.keys(lastPlayed)) delete lastPlayed[k];
   if (clearCache) for (const k of Object.keys(cache)) delete cache[k];
   audioCtx = null;
+  if (resetPrefs) {
+    muted = false;
+    masterVolume = 1;
+    sfxEnabled = true;
+    uiClicksEnabled = true;
+  }
 }
 
 export function play(name, opts = {}) {
-  if (muted || typeof Audio === 'undefined' || !FILES[name]) return false;
+  if (muted || !sfxEnabled || masterVolume <= 0 || typeof Audio === 'undefined' || !FILES[name]) return false;
   const now = nowMs();
   if (!opts.force && lastPlayed[name] !== undefined && (now - lastPlayed[name]) < THROTTLE_MS) return false;
   lastPlayed[name] = now;
   const a = (cache[name] ||= new Audio(`audio/${FILES[name]}.mp3`));
-  a.volume = opts.volume ?? VOLUME[name] ?? 0.5;
+  const baseVol = opts.volume ?? VOLUME[name] ?? 0.5;
+  a.volume = Math.max(0, Math.min(1, baseVol * masterVolume));
   const rate = Number.isFinite(opts.rate) && opts.rate > 0 ? opts.rate : 1;
   try {
     a.preservesPitch = false;
@@ -59,7 +99,7 @@ export function play(name, opts = {}) {
 }
 
 export function playClick() {
-  if (muted) return false;
+  if (muted || !uiClicksEnabled || masterVolume <= 0) return false;
   const now = nowMs();
   if (lastPlayed.__click !== undefined && (now - lastPlayed.__click) < THROTTLE_MS) return false;
   const Ctx = (typeof window !== 'undefined' && (window.AudioContext || window.webkitAudioContext))
@@ -75,7 +115,7 @@ export function playClick() {
     osc.type = 'triangle';
     osc.frequency.setValueAtTime(620, t0);
     osc.frequency.exponentialRampToValueAtTime(280, t0 + 0.018);
-    gain.gain.setValueAtTime(0.035, t0);
+    gain.gain.setValueAtTime(Math.max(0.0001, 0.035 * masterVolume), t0);
     gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.02);
     osc.connect(gain);
     gain.connect(audioCtx.destination);

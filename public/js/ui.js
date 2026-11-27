@@ -16,7 +16,9 @@ import { bossClimaxThreshold, bossRuleLabels, bossStepDays, isBossStepSymVisible
 import { boonSynergies, currentOffer, ownedSynergyTags, rerollBoon, rerollCost, skipBoon, takeBoon } from './boons.js';
 import { currentEncounter, encounterChoices, ENCOUNTERS, resolveEncounter } from './encounters.js';
 import { dailyDate, dailyResult, dailySeed, fetchBoard, submitScore } from './daily.js';
-import { isMuted, play, setMuted } from './audio.js';
+import {
+  getVolume, isMuted, isSfxEnabled, isUiClicksEnabled, play, setMuted, setSfxEnabled, setUiClicksEnabled, setVolume,
+} from './audio.js';
 import { buyPerk, buySkill, legacyForRun, perkStatus, skillStatus, toRoman, xpNeeded } from './progression.js';
 import { drawChart, drawSpark } from './chart.js';
 import { bus, fmtMoney, fmtPct, fmtPrice, ppick } from './util.js';
@@ -32,8 +34,17 @@ let bossHudKey = '';
 let lastTape = -99;
 let tpPct = 0;
 let slPct = 0;
+let lastRunSpeed = 1;
 let activeSourceTip = null; // { id, panelId, sym, anchorEl, anchorRect, pinned }
 const newlyListed = new Set();
+
+function paintMute() {
+  const muteBtn = $('#btn-mute');
+  if (!muteBtn) return;
+  const silent = isMuted() || getVolume() <= 0;
+  muteBtn.textContent = silent ? '🔇' : '🔊';
+  muteBtn.title = silent ? 'Sound off' : `Sound on (${Math.round(getVolume() * 100)}%)`;
+}
 
 // =====================================================================
 // init
@@ -59,8 +70,11 @@ export function initUI(h) {
     render();
   });
   const muteBtn = $('#btn-mute');
-  const paintMute = () => { muteBtn.textContent = isMuted() ? '🔇' : '🔊'; muteBtn.title = isMuted() ? 'Sound off' : 'Sound on'; };
-  muteBtn.addEventListener('click', () => { setMuted(!isMuted()); paintMute(); });
+  muteBtn.addEventListener('click', () => {
+    setMuted(!isMuted());
+    paintMute();
+    if (G.modal === 'pause') renderModal();
+  });
   paintMute();
 
   $('#market-list').addEventListener('click', e => {
@@ -227,6 +241,23 @@ export function initUI(h) {
 
   $('#modal-root').addEventListener('click', onModalClick);
   $('#modal-root').addEventListener('input', e => {
+    if (e.target.id === 'opt-volume') {
+      const pct = Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0)));
+      setVolume(pct / 100);
+      if (pct > 0 && isMuted()) {
+        setMuted(false);
+        const toggleBtn = $('#modal button[data-act="toggle-mute"]');
+        if (toggleBtn) {
+          toggleBtn.textContent = '🔊 On';
+          toggleBtn.classList.add('on');
+          toggleBtn.classList.remove('off');
+        }
+      }
+      const valEl = $('#opt-volume-val');
+      if (valEl) valEl.textContent = `${pct}%`;
+      paintMute();
+      return;
+    }
     if (e.target.id !== 'pay-custom') return;
     const hintEl = $('#shark-interest-hint');
     if (!hintEl || !G.s) return;
@@ -241,7 +272,7 @@ export function initUI(h) {
 
   document.addEventListener('keydown', e => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === 'Escape' && activeSourceTip) hideSourceTip(true);
+    if (e.key === 'Escape' && activeSourceTip) { hideSourceTip(true); return; }
     const target = e.target;
     if (target.matches?.('input, textarea, select') || target.isContentEditable) {
       if (target.id === 'amount' && e.key === 'Enter' && !G.modal && G.s && !G.s.over) {
@@ -257,13 +288,18 @@ export function initUI(h) {
       return;
     }
     if (!G.s || G.s.over) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      openModal('pause');
+      return;
+    }
 
     const k = e.key.toLowerCase();
     if (e.repeat && !['arrowup', 'arrowdown', '[', ']'].includes(k)) return;
 
     if (e.code === 'Space') {
       e.preventDefault();
-      setSpeed(G.speed ? 0 : 1);
+      setSpeed(G.speed ? 0 : lastRunSpeed);
     } else if (['1', '2', '4'].includes(e.key)) {
       setSpeed(Number(e.key));
     } else if (e.key === 'ArrowUp' || e.key === '[' || e.key === 'ArrowDown' || e.key === ']') {
@@ -332,6 +368,7 @@ export function initUI(h) {
 }
 
 function setSpeed(n) {
+  if (n > 0) lastRunSpeed = n;
   G.speed = n;
   document.querySelectorAll('#speed button').forEach(b => b.classList.toggle('on', Number(b.dataset.speed) === n));
   document.body.classList.toggle('paused', n === 0);
@@ -358,6 +395,7 @@ export function resetUI() {
   const pinTip = $('#chart-pin-tip');
   if (pinTip) pinTip.hidden = true;
   abandonArmed = false;
+  restartArmed = false;
   marketKey = positionsKey = newsKey = bossHudKey = chipsKey = '';
   lastTape = -99;
   tpPct = 0;
@@ -1005,6 +1043,7 @@ export function openModal(name, data = null) {
   const ptip = $('#chart-pin-tip');
   if (ptip) ptip.hidden = true;
   abandonArmed = false;
+  restartArmed = false;
   G.modal = name;
   modalData = data;
   $('#modal-root').hidden = false;
@@ -1025,6 +1064,7 @@ async function loadBoard(date) {
 export function closeModal() {
   clearCasinoTimers();
   abandonArmed = false;
+  restartArmed = false;
   G.modal = null;
   modalData = null;
   $('#modal-root').hidden = true;
@@ -1033,15 +1073,79 @@ export function closeModal() {
 
 function renderModal() {
   abandonArmed = false;
+  restartArmed = false;
   const fn = MODALS[G.modal];
   if (!fn) return;
+  const modalEl = $('#modal');
+  modalEl.classList.toggle('compact', G.modal === 'pause');
   const closeBtn = isClosable() ? '<button class="x" data-act="close">✕</button>' : '';
-  $('#modal').innerHTML = closeBtn + fn(G.s, modalData);
+  modalEl.innerHTML = closeBtn + fn(G.s, modalData);
 }
 
 const pips = (rank, max) => '●'.repeat(rank) + '○'.repeat(max - rank);
 
 const MODALS = {
+  pause(s) {
+    const muted = isMuted();
+    const volPct = Math.round(getVolume() * 100);
+    const sfxOn = isSfxEnabled();
+    const clicksOn = isUiClicksEnabled();
+    const speeds = [
+      { v: 0, label: '❚❚ Paused' },
+      { v: 1, label: '1x' },
+      { v: 2, label: '2x' },
+      { v: 4, label: '4x' },
+    ];
+    return `
+      <h1>⏸ Game Menu</h1>
+      <div class="pause-status">Market paused · Day ${day(s)} · Act ${s.actIdx + 1}/${ACTS.length} · Cash <b class="up">${fmtMoney(s.cash)}</b> · Debt <b class="down">${fmtMoney(s.debt)}</b></div>
+
+      <div class="pause-section">
+        <h3>Playback</h3>
+        <div class="pause-speed">
+          ${speeds.map(sp => `<button class="btn${G.speed === sp.v ? ' on' : ''}" data-act="menu-speed" data-speed="${sp.v}">${sp.label}</button>`).join('')}
+        </div>
+        <button class="btn primary" data-act="resume">${G.speed === 0 ? '▶ Resume Market' : '▶ Resume Game'}</button>
+      </div>
+
+      <div class="pause-section">
+        <h3>Sound Options</h3>
+        <div class="opt-row">
+          <div class="opt-label"><b>Master Sound</b><small>Mute or unmute all audio</small></div>
+          <button class="btn opt-toggle ${muted ? 'off' : 'on'}" data-act="toggle-mute">${muted ? '🔇 Muted' : '🔊 On'}</button>
+        </div>
+        <div class="opt-row">
+          <div class="opt-label"><b>Master Volume</b><small>Scales effects and UI clicks</small></div>
+          <div class="opt-slider-wrap">
+            <input type="range" id="opt-volume" min="0" max="100" step="5" value="${volPct}" aria-label="Master Volume" />
+            <span class="opt-vol-val" id="opt-volume-val">${volPct}%</span>
+          </div>
+        </div>
+        <div class="opt-row">
+          <div class="opt-label"><b>Sound Effects</b><small>Trades, wins, rugs, boss cues</small></div>
+          <button class="btn opt-toggle ${sfxOn ? 'on' : 'off'}" data-act="toggle-sfx">${sfxOn ? 'On' : 'Off'}</button>
+        </div>
+        <div class="opt-row">
+          <div class="opt-label"><b>UI Clicks</b><small>Subtle button press ticks</small></div>
+          <button class="btn opt-toggle ${clicksOn ? 'on' : 'off'}" data-act="toggle-clicks">${clicksOn ? 'On' : 'Off'}</button>
+        </div>
+        <div class="row">
+          <button class="btn" data-act="test-sound">🔔 Test Sound</button>
+        </div>
+      </div>
+
+      <div class="pause-section">
+        <h3>Run</h3>
+        <div class="pause-actions">
+          <button class="btn danger" data-act="restart">↻ Restart Game</button>
+          <div class="pause-actions-row">
+            ${!s.over && s.t > 0 ? `<button class="btn" data-act="open" data-modal="legacy">👑 Legacy (+${legacyForRun(s)} ✦)</button>` : ''}
+            <button class="btn" data-act="open" data-modal="help">❓ How to play</button>
+          </div>
+        </div>
+      </div>`;
+  },
+
   intro(s) {
     const a = act(s);
     const picker = !s.dailyRun && s.t === 0 ? `
@@ -1116,7 +1220,7 @@ const MODALS = {
         <span><kbd>S</kbd></span><span>Open Short (<kbd>Shift</kbd>+<kbd>Enter</kbd> in amount box)</span>
         <span><kbd>X</kbd> / <kbd>Shift</kbd>+<kbd>X</kbd></span><span>Close selected asset position / Close all</span>
         <span><kbd>Space</kbd> / <kbd>1</kbd> <kbd>2</kbd> <kbd>4</kbd></span><span>Pause &amp; game speed</span>
-        <span><kbd>Esc</kbd></span><span>Exit input or close modal</span>
+        <span><kbd>Esc</kbd></span><span>Open Game Menu / close modal / exit input</span>
       </div>
       <p class="muted">Click any whisper, news item, or position to jump to its chart. Opening any menu pauses the market.</p>
       <div class="row"><button class="btn primary" data-act="close">Got it</button></div>`;
@@ -1594,6 +1698,7 @@ let spinning = false;
 let spinTimer = null;
 let flipTimer = null;
 let abandonArmed = false;
+let restartArmed = false;
 
 function clearCasinoTimers() {
   if (spinTimer !== null) { clearInterval(spinTimer); spinTimer = null; }
@@ -1609,6 +1714,45 @@ function onModalClick(e) {
   switch (act) {
     case 'close': if (isClosable()) closeModal(); return;
     case 'close-force': closeModal(); return;
+    case 'resume':
+      if (G.speed === 0) setSpeed(lastRunSpeed || 1);
+      closeModal();
+      return;
+    case 'menu-speed':
+      setSpeed(Number(b.dataset.speed));
+      renderModal();
+      return;
+    case 'toggle-mute':
+      setMuted(!isMuted());
+      paintMute();
+      renderModal();
+      return;
+    case 'toggle-sfx':
+      setSfxEnabled(!isSfxEnabled());
+      renderModal();
+      return;
+    case 'toggle-clicks':
+      setUiClicksEnabled(!isUiClicksEnabled());
+      renderModal();
+      return;
+    case 'test-sound':
+      if (isMuted() || getVolume() <= 0 || !isSfxEnabled()) {
+        showToast('Sound is muted or SFX are off.', 'warn');
+      } else {
+        play('win', { force: true });
+      }
+      return;
+    case 'restart':
+      if (s && s.t > 0 && !s.over && !restartArmed) {
+        restartArmed = true;
+        b.textContent = s.dailyRun
+          ? 'Click again — forfeits today\'s Daily run'
+          : 'Click again to confirm restart';
+        return;
+      }
+      restartArmed = false;
+      hooks.newRun();
+      return;
     case 'open': openModal(b.dataset.modal); return;
     case 'skill': buySkill(s, b.dataset.id); break;
     case 'perk': buyPerk(G.meta, b.dataset.id); hooks.saveMeta(); break;
